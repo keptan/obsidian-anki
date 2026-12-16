@@ -44,6 +44,7 @@ export function duplicateCardKeys(cards: ParsedCard[]): string[] {
 export function serializeSnapshot(
   value: CardSnapshot,
   card?: ParsedCard,
+  options: Partial<import("./parser").ParserOptions> = {},
 ): string {
   const tags = value.tags.length
     ? ` ${value.tags.map((tag) => `#${tag.replaceAll("::", "/")}`).join(" ")}`
@@ -61,7 +62,7 @@ export function serializeSnapshot(
     return `${value.front} ${tag}${tags}\n${value.back}`;
   }
   if (value.kind === "spaced") return `${value.front} #card-spaced${tags}`;
-  return `${value.front}${value.kind === "reversed" ? ":::" : "::"}${value.back}${tags}`;
+  return `${value.front}${value.kind === "reversed" ? options.reverseSeparator ?? ":::" : options.inlineSeparator ?? "::"}${value.back}${tags}`;
 }
 
 export function applyRemoteCards(
@@ -69,6 +70,7 @@ export function applyRemoteCards(
   changes: { card: ParsedCard; value: CardSnapshot }[],
   strikes: ParsedCard[] = [],
   inheritedTags: string[] = [],
+  options: Partial<import("./parser").ParserOptions> = {},
 ): string {
   const inherited = new Set(inheritedTags);
   const edits = changes.map(({ card, value }) => ({
@@ -76,7 +78,7 @@ export function applyRemoteCards(
     replacement:
       serializeSnapshot(
         { ...value, tags: value.tags.filter((tag) => !inherited.has(tag)) },
-        card,
+        card, options,
       ) +
       (source.slice(card.range.start, card.range.end).endsWith("\n")
         ? "\n"
@@ -105,17 +107,12 @@ export function applyRemoteCards(
 }
 
 export function removeForgeMarkers(source: string, keys: string[]): string {
-  for (const key of keys) {
-    const escaped = key.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&");
-    source = source.replace(
-      new RegExp(`^\\s*\\^af-${escaped}\\s*\\r?\\n?`, "m"),
-      "",
-    );
-  }
-  return source;
+  const remove = new Set(keys);
+  return source.replace(/^[ \t]*\^af-([a-zA-Z0-9_-]+)[ \t]*(?:\r?\n|$)/gm,
+    (line, key: string) => remove.has(key) ? "" : line);
 }
 
 /** Repairs block IDs produced by the early no-final-newline bug. */
 export function separateInlineForgeMarkers(source: string): string {
-  return source.replace(/([^\n])\^(af-[a-zA-Z0-9_-]+)\s*$/gm, "$1\n^$2");
+  return source.replace(/(\S)\^(af-[a-zA-Z0-9_-]+)[ \t]*(?=\r?$)/gm, "$1\n^$2");
 }

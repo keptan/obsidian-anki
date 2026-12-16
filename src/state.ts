@@ -55,9 +55,10 @@ export function commitPullResult(state: PluginState, result: PullSummary): void 
     else {
       const stored = state.cards[change.key];
       if (stored) {
-        stored.source = change.value;
+        stored.source = change.authored;
+        stored.fingerprint = "";
         stored.remote = change.value;
-        stored.preservedTags = [];
+        stored.preservedTags = change.value.tags.filter(tag => !change.authored.tags.includes(tag));
       }
     }
   }

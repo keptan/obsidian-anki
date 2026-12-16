@@ -1,3 +1,4 @@
+import { validateEdit } from "./validation";
 import { verifyTargets } from "./identity";
 import { Notice, Plugin, TFile } from "obsidian";
 import { AnkiClient } from "./anki";
@@ -230,11 +231,9 @@ export default class AnkiForgePlugin extends Plugin {
           if (choice === "remote") edits.push({ card, value: match.remote });
         }
         if (edits.length) {
-          const updated = applyRemoteCards(source, edits, [], parsed.globalTags);
+          const updated = applyRemoteCards(source, edits, [], parsed.globalTags, this.parserOptions());
           const checked = parseMarkdown(updated, this.parserOptions());
-          assertValidDocument(checked);
-          if (checked.cards.length !== parsed.cards.length)
-            throw new Error("Anki text would change the number of cards in this note. Transfer cancelled.");
+          validateEdit(parsed, checked, edits);
           await this.app.vault.process(file, (current) => {
             if (current !== source)
               throw new Error("The note changed during transfer review. Retry the sync.");
@@ -250,16 +249,17 @@ export default class AnkiForgePlugin extends Plugin {
       const marked = insertMarkers(source, parsed.cards, () =>
         this.shortKey(existingKeys),
       );
-      provisionalKeys = marked.keys;
       if (marked.source !== source) {
+        const checked = parseMarkdown(marked.source, this.parserOptions());
+        validateEdit(parsed, checked, [], [], marked.keys);
+        provisionalKeys = marked.keys;
         await this.app.vault.process(file, (current) => {
           if (current !== source)
             throw new Error("The note changed during sync. Retry the sync.");
           return marked.source;
         });
         source = marked.source;
-        parsed = parseMarkdown(source, this.parserOptions());
-        assertValidDocument(parsed);
+        parsed = checked;
       }
       const sourceSnapshots = new Map(
         parsed.cards.flatMap((card) =>

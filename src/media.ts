@@ -78,7 +78,7 @@ function section(markdown: string, heading?: string) {
   if (!heading) return markdown;
   const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = new RegExp(`^#{1,6}\\s+${escaped}\\s*$`, "mi").exec(markdown);
-  if (!match) return markdown;
+  if (!match) throw new Error(`Embedded heading “${heading}” was not found. Check the embed before syncing.`);
   const level = /^#+/.exec(match[0])?.[0].length ?? 6;
   const rest = markdown.slice(match.index + match[0].length);
   const end = new RegExp(`^#{1,${level}}\\s+`, "m").exec(rest);

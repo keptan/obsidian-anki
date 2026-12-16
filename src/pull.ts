@@ -1,3 +1,4 @@
+import { validateEdit } from "./validation";
 import { assertIdentity } from "./identity";
 import { htmlToMarkdown, type App, type TFile } from "obsidian";
 import type { AnkiClient, AnkiNote } from "./anki";
@@ -42,7 +43,7 @@ export interface PullSummary {
   conflicts: number;
   stateChanges: (
     | { key: string; type: "detach" }
-    | { key: string; type: "remote"; value: CardSnapshot }
+    | { key: string; type: "remote"; value: CardSnapshot; authored: CardSnapshot }
   )[];
 }
 export async function pullFromAnki(
@@ -88,9 +89,18 @@ export async function pullFromAnki(
     remote.tags = remote.tags.filter((tag) => !managedTags.includes(tag));
     const localChanged = stored.source ? !equal(local, stored.source) : false;
     const remoteChanged = stored.remote ? !equal(remote, stored.remote) : false;
+    const accept = () => {
+      const authored = { ...remote };
+      for (const side of ["front", "back"] as const)
+        if (stored.source && stored.remote?.[side] === remote[side])
+          authored[side] = stored.source[side];
+      if (stored.source && equal(remote.tags, stored.remote?.tags))
+        authored.tags = stored.source.tags;
+      changes.push({ card, value: authored });
+      stateChanges.push({ key, type: "remote", value: remote, authored });
+    };
     if (remoteChanged && !localChanged) {
-      changes.push({ card, value: remote });
-      stateChanges.push({ key, type: "remote", value: remote });
+      accept();
     } else if (remoteChanged && localChanged) {
       conflicts++;
       await new Promise<void>((resolve) =>
@@ -101,8 +111,7 @@ export async function pullFromAnki(
             return;
           }
           if (choice === "remote") {
-            changes.push({ card, value: remote });
-            stateChanges.push({ key, type: "remote", value: remote });
+            accept();
           }
           // Keeping Obsidian does not change Anki yet. Preserve both
           // baselines until a later sync successfully uploads the local card.
@@ -122,16 +131,12 @@ export async function pullFromAnki(
   )
     return { cancelled: true, reviewed: byId, changed: 0, detached: 0, conflicts, stateChanges: [] };
   const updated = removeForgeMarkers(
-    applyRemoteCards(source, changes, struck, doc.globalTags),
+    applyRemoteCards(source, changes, struck, doc.globalTags, options),
     detached,
   );
   if (changes.length || detached.length) {
     const reparsed = parseMarkdown(updated, options);
-    assertValidDocument(reparsed);
-    const retained = new Set(reparsed.cards.map((card) => card.key));
-    for (const card of doc.cards)
-      if (card.key && !detached.includes(card.key) && !retained.has(card.key))
-        throw new Error(`Anki edit would detach Forge key ${card.key}. The note was not changed.`);
+    validateEdit(doc, reparsed, changes, struck);
     await app.vault.process(file, (current) => {
       if (current !== source)
         throw new Error("The note changed while Anki edits were being reviewed. Retry the pull.");
