@@ -2,7 +2,7 @@ import { recoverTransfers } from "./transfer";
 import { validateEdit } from "./validation";
 import { verifyTargets } from "./identity";
 import { type App, Notice, TFile } from "obsidian";
-import { AnkiClient } from "./anki";
+import { AnkiClient, type AnkiNote } from "./anki";
 import type { PluginState } from "./domain";
 import {
   assertValidDocument,
@@ -54,7 +54,7 @@ export class SyncCoordinator {
   private managedTags(): string[] {
     return this.settings.defaultTag ? [this.settings.defaultTag] : [];
   }
-  private async pullChanges(client: AnkiClient, file: TFile) {
+  private async pullChanges(client: AnkiClient, file: TFile, reconciled?: { source: string; notes: AnkiNote[] }) {
     const result = await pullFromAnki(
       this.app,
       client,
@@ -62,6 +62,7 @@ export class SyncCoordinator {
       this.state,
       this.parserOptions(),
       this.managedTags(),
+      reconciled,
     );
     commitPullResult(this.state, result);
     return result;
@@ -112,7 +113,7 @@ export class SyncCoordinator {
         );
         await this.saveSettings();
       }
-      await reconcileKeys(
+      const notes = await reconcileKeys(
         this.app,
         this.state,
         client,
@@ -121,7 +122,7 @@ export class SyncCoordinator {
       );
       // Reconciliation must precede pulling. This lets a copied/imported note
       // adopt its existing Anki notes before either side is changed.
-      const pull = await this.pullChanges(client, file);
+      const pull = await this.pullChanges(client, file, {source, notes});
       if (pull.cancelled) return "cancelled";
       if (pull.changed || pull.detached) await this.saveSettings();
       source = pull.source;

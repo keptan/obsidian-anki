@@ -54,12 +54,14 @@ export async function pullFromAnki(
   state: PluginState,
   options: Partial<ParserOptions> = {},
   managedTags: string[] = [],
+  reconciled?: {source: string; notes: AnkiNote[]},
 ): Promise<PullSummary> {
   const source = await app.vault.read(file);
+  if (reconciled && source !== reconciled.source) throw new Error("Note changed during reconciliation. Retry sync.");
   const doc = parseMarkdown(source, options);
   assertValidDocument(doc);
   const tracked = doc.cards.filter((c) => c.key && state.cards[c.key]);
-  const notes = await client.notesInfo(
+  const notes = reconciled?.notes ?? await client.notesInfo(
     tracked.map((c) => state.cards[c.key!]!.noteId),
   );
   const byId = new Map(notes.map((n) => [n.noteId, n]));

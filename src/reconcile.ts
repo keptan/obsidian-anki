@@ -1,5 +1,5 @@
 import { type App, TFile } from "obsidian";
-import type { AnkiClient } from "./anki";
+import type { AnkiClient, AnkiNote } from "./anki";
 import type { PluginState, ParsedCard } from "./domain";
 import { findForgeMarkers } from "./markdown-edits";
 import { snapshot } from "./render";
@@ -11,13 +11,34 @@ export async function reconcileKeys(
   cards: ParsedCard[],
   filePath: string,
 ) {
+  const keys = cards.flatMap(card => card.key ? [card.key] : []);
+  const requested = new Set(keys);
+  const ids = new Set<number>();
+  for (const key of keys) {
+    const stored = state.cards[key];
+    if (stored) ids.add(stored.noteId);
+  }
+  // Include both cached IDs and current search hits, then check exact keys.
+  // Anki searches may return extra matches because of case or wildcards.
+  for (let i = 0; i < keys.length; i += 100) {
+    const search = keys.slice(i, i + 100).map(key => `"ForgeKey:${key}"`).join(" OR ");
+    for (const id of await client.findNotes(search)) ids.add(id);
+  }
+  const notes: AnkiNote[] = [];
+  const all = [...ids];
+  for (let i = 0; i < all.length; i += 250)
+    notes.push(...await client.notesInfo(all.slice(i, i + 250)));
+  const byKey = new Map<string, number>();
+  for (const note of notes) {
+    const key = note?.fields?.ForgeKey?.value;
+    if (!key || !requested.has(key)) continue;
+    if (byKey.has(key))
+      throw new Error(`Multiple Anki notes share Forge key ${key}. Resolve the duplicate first.`);
+    byKey.set(key, note.noteId);
+  }
   for (const card of cards)
     if (card.key) {
-      const ids = await client.findNotes(`ForgeKey:${card.key}`);
-      if (ids.length > 1)
-        throw new Error(
-          `Multiple Anki notes share Forge key ${card.key}. Resolve the duplicate first.`,
-        );
+      const id = byKey.get(card.key);
       const stored = state.cards[card.key];
       if (
         stored?.filePath &&
@@ -27,19 +48,19 @@ export async function reconcileKeys(
         throw new Error(
           `Forge key ${card.key} also exists in ${stored.filePath}. Remove or replace one block ID before syncing.`,
         );
-      if (!stored && ids.length) {
+      if (!stored && id) {
         const baseline = snapshot(card);
         state.cards[card.key] = {
-          noteId: ids[0]!,
+          noteId: id,
           fingerprint: "",
           source: baseline,
           remote: baseline,
           filePath,
         };
-      } else if (stored && ids.length && !ids.includes(stored.noteId))
+      } else if (stored && id && id !== stored.noteId)
         state.cards[card.key] = {
           ...stored,
-          noteId: ids[0]!,
+          noteId: id,
           fingerprint: "",
           filePath,
         };
@@ -48,6 +69,7 @@ export async function reconcileKeys(
         stored.fingerprint = "";
       }
     }
+  return notes;
 }
 async function fileStillOwnsKey(
   app: App,

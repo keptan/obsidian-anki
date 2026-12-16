@@ -117,7 +117,7 @@ export class AnkiClient {
   }
   notesInfo(notes: number[]) {
     return notes.length
-      ? this.invoke<AnkiNote[]>("notesInfo", { notes })
+      ? this.invoke<(AnkiNote | null)[]>("notesInfo", { notes }).then(rows => rows.filter((row): row is AnkiNote => !!row?.noteId))
       : Promise.resolve([]);
   }
   addNote(note: AnkiCreateNote) {
