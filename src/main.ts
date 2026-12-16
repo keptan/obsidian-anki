@@ -208,6 +208,7 @@ export default class AnkiForgePlugin extends Plugin {
       source = await this.app.vault.read(file);
       parsed = parseMarkdown(source, this.parserOptions());
       assertValidDocument(parsed);
+      const original = source;
       const legacy = this.settings.transferLegacyCards ? await discoverLegacy(
         client,
         parsed.cards,
@@ -234,11 +235,6 @@ export default class AnkiForgePlugin extends Plugin {
           const updated = applyRemoteCards(source, edits, [], parsed.globalTags, this.parserOptions());
           const checked = parseMarkdown(updated, this.parserOptions());
           validateEdit(parsed, checked, edits);
-          await this.app.vault.process(file, (current) => {
-            if (current !== source)
-              throw new Error("The note changed during transfer review. Retry the sync.");
-            return updated;
-          });
           source = updated;
           parsed = checked;
         }
@@ -252,12 +248,6 @@ export default class AnkiForgePlugin extends Plugin {
       if (marked.source !== source) {
         const checked = parseMarkdown(marked.source, this.parserOptions());
         validateEdit(parsed, checked, [], [], marked.keys);
-        provisionalKeys = marked.keys;
-        await this.app.vault.process(file, (current) => {
-          if (current !== source)
-            throw new Error("The note changed during sync. Retry the sync.");
-          return marked.source;
-        });
         source = marked.source;
         parsed = checked;
       }
@@ -292,17 +282,22 @@ export default class AnkiForgePlugin extends Plugin {
         })),
       );
       if (!(await approveSync(this.app, file.path, plan))) {
-        await this.removeUncommittedMarkers(file, provisionalKeys);
-        provisionalKeys = [];
         new Notice(
           "Anki Forge sync cancelled. No planned Anki changes were applied.",
         );
         await this.saveSettings();
         return;
       }
-      if ((await this.app.vault.read(file)) !== source)
+      if ((await this.app.vault.read(file)) !== original)
         throw new Error("The note changed during sync. Retry the sync.");
       await verifyTargets(client, this.state, plan, file.path);
+      if (source !== original) {
+        await this.app.vault.process(file, current => {
+          if (current !== original) throw new Error("The note changed during review. Retry the sync.");
+          return source;
+        });
+        provisionalKeys = marked.keys;
+      }
       mediaWarnings.push(
         ...(await uploadMedia(this.app, client, file, prepared.cards)),
       );
@@ -319,7 +314,10 @@ export default class AnkiForgePlugin extends Plugin {
         .filter((match) => result.migratedIds.includes(match.note.noteId))
         .flatMap((match) => match.matchedBy === "id" && match.note.noteId ? [match.note.noteId] : []);
       if (adoptedLegacyIds.length) {
-        const cleaned = removeLegacyIds(source, adoptedLegacyIds);
+        const cleaned = removeLegacyIds(source, adoptedLegacyIds, adoptions
+          .filter(match => adoptedLegacyIds.includes(match.note.noteId))
+          .map(match => parsed.cards[match.index]!));
+        validateEdit(parsed, parseMarkdown(cleaned, this.parserOptions()));
         if (cleaned !== source)
           await this.app.vault.process(file, (current) => {
             if (current !== source)

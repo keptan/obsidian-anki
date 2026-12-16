@@ -73,17 +73,16 @@ export function applyRemoteCards(
   options: Partial<import("./parser").ParserOptions> = {},
 ): string {
   const inherited = new Set(inheritedTags);
-  const edits = changes.map(({ card, value }) => ({
-    card,
-    replacement:
-      serializeSnapshot(
-        { ...value, tags: value.tags.filter((tag) => !inherited.has(tag)) },
-        card, options,
-      ) +
-      (source.slice(card.range.start, card.range.end).endsWith("\n")
-        ? "\n"
-        : ""),
-  }));
+  const edits = changes.map(({ card, value }) => {
+    const original = source.slice(card.range.start, card.range.end);
+    let replacement = serializeSnapshot(
+      { ...value, tags: value.tags.filter((tag) => !inherited.has(tag)) },
+      card, options,
+    );
+    if (card.legacyId && original.includes(`^${card.legacyId}`))
+      replacement = replacement.replace(/^.*/, line => `${line} ^${card.legacyId}`);
+    return { card, replacement: replacement + (original.match(/\r?\n$/)?.[0] ?? "") };
+  });
   for (const card of strikes) {
     const original = source.slice(card.range.start, card.range.end);
     const replacement = original

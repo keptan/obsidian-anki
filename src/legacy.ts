@@ -107,6 +107,8 @@ export async function discoverLegacy(
     .filter(({ card }) => !card.key);
   if (!eligible.length) return [];
   const ids = [...new Set(eligible.flatMap(({ card }) => card.legacyId ? [card.legacyId] : []))];
+  if (ids.length !== eligible.filter(({card}) => card.legacyId).length)
+    throw new Error("Several cards have the same numeric Anki ID. Resolve the duplicate before transferring.");
   const notes: AnkiNote[] = [];
   for (let at = 0; at < ids.length; at += 250)
     notes.push(...(await client.notesInfo(ids.slice(at, at + 250))).filter(Boolean));
@@ -134,7 +136,7 @@ export async function discoverLegacy(
   const remaining = [...candidateIds].filter((id) => !used.has(id) && !byId.has(id));
   for (let at = 0; at < remaining.length; at += 250)
     notes.push(...(await client.notesInfo(remaining.slice(at, at + 250))).filter(Boolean));
-  const candidates = notes.filter((note) => !used.has(note.noteId) &&
+  const candidates = notes.filter((note) => !byId.has(note.noteId) &&
     candidateIds.has(note.noteId) && (!source || fromSource(note, source)));
   for (const { card, index } of eligible) {
     if (matches.some((match) => match.index === index) || card.legacyId) continue;
@@ -144,8 +146,8 @@ export async function discoverLegacy(
     const note = possible[0]!;
     // Repeated identical cards are ambiguous even when the remote is unique.
     const localCount = eligible.filter(({ card: other }) => !other.legacyId &&
-      other.kind === card.kind && comparable(card.front) === comparable(other.front)).length;
-    if (localCount !== 1) continue;
+      compatible(note, other) && comparable(other.front) === comparable(remoteSnapshot(note, other)!.front)).length;
+    if (localCount !== 1 || used.has(note.noteId)) continue;
     const remote = remoteSnapshot(note, card)!;
     matches.push({ index, note, remote, changed: !sameAuthored(snapshot(card), remote), matchedBy: "content" });
     used.add(note.noteId);
@@ -160,11 +162,21 @@ export function legacyDeckFromSource(source: string): string | undefined {
 }
 
 /** Remove only IDs on cards whose adoption succeeded. */
-export function removeLegacyIds(source: string, ids: number[]): string {
-  for (const id of ids) {
-    const escaped = String(id);
-    source = source.replace(new RegExp(`(^|[ \\t])\\^${escaped}[ \\t]*(?=\\r?$)`, "gm"), "$1");
-    source = source.replace(new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*\\r?\\n`, "gm"), "");
+export function removeLegacyIds(source: string, ids: number[], cards: ParsedCard[]): string {
+  const remove = new Set(ids);
+  for (const card of [...cards].reverse()) {
+    if (!card.key) continue;
+    const { start, end } = card.range;
+    const body = source.slice(start, end);
+    const suffix = source.slice(end);
+    // Standalone legacy markers follow the newly inserted Forge marker.
+    const standalone = /^(\^af-[\w-]+\r?\n)[ \t]*\^(\d{10,16})[ \t]*(?:\r?\n|$)/.exec(suffix);
+    if (standalone && remove.has(Number(standalone[2])))
+      source = source.slice(0, end) + standalone[1] + suffix.slice(standalone[0].length);
+    if (card.legacyId && remove.has(card.legacyId))
+      source = source.slice(0, start) +
+        body.replace(new RegExp("[ \\t]+\\^" + card.legacyId + "[ \\t]*(?=\\r?$)", "m"), "") +
+        source.slice(end);
   }
   return source;
 }

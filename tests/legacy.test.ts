@@ -18,7 +18,8 @@ describe("older Anki cards", () => {
     expect(cards.map((card) => [card.back, card.legacyId])).toEqual([
       ["First", 1782105586791], ["Second", 1782105586815],
     ]);
-    expect(removeLegacyIds("One::First ^1782105586791\n^af-one\nTwo::Second\n^af-two\n^1782105586815\n", [1782105586791, 1782105586815]))
+    const marked = "One::First ^1782105586791\n^af-one\nTwo::Second\n^af-two\n^1782105586815\n";
+    expect(removeLegacyIds(marked, [1782105586791, 1782105586815], parseMarkdown(marked).cards))
       .not.toMatch(/\^178/);
     const special = parseMarkdown("Reverse:::Answer ^1783223554365\nHide {1:thing}\n^1782627497966\n").cards;
     expect(special.map((card) => [card.legacyId, expectedCardCount(card)])).toEqual([
