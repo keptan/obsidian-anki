@@ -1,20 +1,24 @@
+import { scanMarkdown } from "./scanner";
 import { type App, TFile } from "obsidian";
 import type { AnkiClient } from "./anki";
 import type { ParsedCard } from "./domain";
 
 const mediaPattern =
   /!\[\[([^\]|]+\.(?:png|jpe?g|gif|webp|svg|mp3|wav|m4a|ogg|flac))(?:\|[^\]]+)?\]\]|!\[[^\]]*\]\(([^)]+)\)/giu;
+function localPath(raw: string) {
+  const path = raw.trim().replace(/^<|>$/g, "");
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path)) return;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 export function extractMediaPaths(markdown: string): string[] {
-  return [...markdown.matchAll(mediaPattern)]
-    .map((match) => (match[1] ?? match[2] ?? "").trim().replace(/^<|>$/g, ""))
-    .filter((path) => !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path))
-    .map((path) => {
-      try {
-        return decodeURIComponent(path);
-      } catch {
-        return path;
-      }
-    });
+  return [...markdown.matchAll(mediaPattern)].flatMap(
+    (match) => localPath(match[1] ?? match[2] ?? "") || [],
+  );
 }
 function base64(buffer: ArrayBuffer) {
   const bytes = new Uint8Array(buffer);
@@ -39,85 +43,129 @@ function resolveMedia(app: App, file: TFile, link: string): TFile | undefined {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export async function uploadMedia(
-  app: App,
-  anki: AnkiClient,
-  file: TFile,
-  cards: ParsedCard[],
-): Promise<string[]> {
-  const warnings: string[] = [];
-  const paths = new Set<string>();
-  for (const card of cards)
-    for (const value of [card.front, card.back])
-      for (const path of extractMediaPaths(value)) paths.add(path);
-  for (const path of paths) {
-    const asset = resolveMedia(app, file, path);
-    if (!asset) {
-      warnings.push(`Missing media: ${path}`);
-      continue;
-    }
-    try {
-      await anki.storeMediaFile(
-        // Anki normalizes media filenames to lowercase. Use that canonical
-        // name up front so rendered fields and the media collection agree on
-        // case-sensitive platforms.
-        asset.name.toLocaleLowerCase("en-US"),
-        base64(await app.vault.readBinary(asset)),
-      );
-    } catch (error) {
-      warnings.push(
-        `Media ${path}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-  return warnings;
+async function mediaFilename(asset: TFile, data: ArrayBuffer) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  const hash = Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join(
+    "",
+  );
+  return `forge-${hash}.${asset.extension.toLowerCase()}`;
 }
 
 const noteEmbed = /!\[\[([^\]|]+?)(?:\.md)?(?:#([^\]|]+))?(?:\|[^\]]+)?\]\]/giu;
+
 function section(markdown: string, heading?: string) {
   if (!heading) return markdown;
-  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`^#{1,6}\\s+${escaped}\\s*$`, "mi").exec(markdown);
-  if (!match) throw new Error(`Embedded heading “${heading}” was not found. Check the embed before syncing.`);
-  const level = /^#+/.exec(match[0])?.[0].length ?? 6;
-  const rest = markdown.slice(match.index + match[0].length);
-  const end = new RegExp(`^#{1,${level}}\\s+`, "m").exec(rest);
-  return rest.slice(0, end?.index).trim();
+  const headings = scanMarkdown(markdown).lines.flatMap((line) => {
+    const match = !line.hidden && /^ {0,3}(#{1,6})[ \t]+(.+)$/.exec(line.text);
+    return match
+      ? [{ ...line, level: match[1]!.length, title: match[2]!.trim() }]
+      : [];
+  });
+  const matches = headings.filter(
+    (h) => h.title.toLowerCase() === heading.toLowerCase(),
+  );
+  if (matches.length !== 1)
+    throw new Error(`Embedded heading “${heading}” is missing or ambiguous.`);
+  const start = matches[0]!;
+  const end = headings.find(
+    (h) => h.start > start.start && h.level <= start.level,
+  );
+  return markdown.slice(start.end, end?.start).trim();
 }
+
 export async function expandNoteEmbeds(
   app: App,
   file: TFile,
   cards: ParsedCard[],
-): Promise<{ cards: ParsedCard[]; warnings: string[] }> {
+) {
   const warnings: string[] = [];
-  const expanded = cards.map((card) => ({ ...card }));
-  for (const card of expanded)
-    for (const side of ["front", "back"] as const) {
-      const value = card[side];
-      const matches = [...value.matchAll(noteEmbed)];
-      let result = value;
-      for (const match of matches.reverse()) {
-        const link = match[1];
-        if (!link) continue;
-        const target = app.metadataCache.getFirstLinkpathDest(
-          link,
-          file.path,
-        );
-        if (!target) {
-          warnings.push(`Missing embedded note: ${link}`);
-          continue;
-        }
-        if (target.extension !== "md") continue;
-        const replacement = section(
-          await app.vault.cachedRead(target),
-          match[2],
-        );
-        result =
-          result.slice(0, match.index) +
-          replacement +
-          result.slice(match.index + match[0].length);
+  const names = new Map<string, string>();
+  const assets = new Map<string, TFile>();
+  const expanded: ParsedCard[] = [];
+
+  // Rewrite only the copy used for rendering. Resolve media relative to the
+  // note containing each link, including media inside an embedded section.
+  async function rewrite(value: string, owner: TFile, expand: boolean) {
+    const edits: { start: number; end: number; text: string }[] = [];
+    const mediaStarts = new Set<number>();
+    for (const match of value.matchAll(mediaPattern)) {
+      mediaStarts.add(match.index);
+      const raw = match[1] ?? match[2]!;
+      const path = localPath(raw);
+      if (!path) continue;
+      const asset = resolveMedia(app, owner, path);
+      if (!asset) throw new Error(`Missing media: ${path}`);
+      let name = names.get(asset.path);
+      if (!name) {
+        name = await mediaFilename(asset, await app.vault.readBinary(asset));
+        names.set(asset.path, name);
+        assets.set(name, asset);
       }
-      card[side] = result;
+      const start = match.index + (match[1] ? 3 : match[0].indexOf("](") + 2);
+      edits.push({ start, end: start + raw.length, text: name });
     }
-  return { cards: expanded, warnings };
+    if (expand)
+      for (const match of value.matchAll(noteEmbed)) {
+        if (mediaStarts.has(match.index)) continue;
+        const link = match[1]!;
+        const target = app.metadataCache.getFirstLinkpathDest(link, owner.path);
+        if (!target) throw new Error(`Missing embedded note: ${link}`);
+        if (target.extension !== "md") continue;
+        const content = section(await app.vault.cachedRead(target), match[2]);
+        edits.push({
+          start: match.index,
+          end: match.index + match[0].length,
+          text: await rewrite(content, target, false),
+        });
+      }
+    for (const { start, end, text } of edits.sort((a, b) => b.start - a.start))
+      value = value.slice(0, start) + text + value.slice(end);
+    return value;
+  }
+
+  for (const card of cards) {
+    try {
+      expanded.push({
+        ...card,
+        front: await rewrite(card.front, file, true),
+        back: await rewrite(card.back, file, true),
+      });
+    } catch (error) {
+      warnings.push(`Line ${card.range.line}: ${String(error)}`);
+    }
+  }
+  return { cards: expanded, warnings, assets };
+}
+
+export async function uploadMedia(
+  app: App,
+  anki: AnkiClient,
+  assets: Map<string, TFile>,
+  cards: ParsedCard[],
+  warnings: string[],
+) {
+  const failures = new Set<ParsedCard>();
+  const uploaded = new Set<string>();
+  for (const card of cards) {
+    try {
+      for (const name of extractMediaPaths(card.front + "\n" + card.back)) {
+        const asset = assets.get(name);
+        if (!asset || uploaded.has(name)) continue;
+        const data = await app.vault.readBinary(asset);
+        if (name !== (await mediaFilename(asset, data)))
+          throw new Error(
+            `${asset.path} changed during review. Retry the sync.`,
+          );
+        if ((await anki.storeMediaFile(name, base64(data))) !== name)
+          throw new Error(
+            `Anki did not store ${asset.path} under the expected name.`,
+          );
+        uploaded.add(name);
+      }
+    } catch (error) {
+      failures.add(card);
+      warnings.push(`Line ${card.range.line}: ${String(error)}`);
+    }
+  }
+  return failures;
 }

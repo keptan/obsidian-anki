@@ -203,13 +203,17 @@ export class SyncCoordinator {
         });
         provisionalKeys = marked.keys;
       }
-      mediaWarnings.push(
-        ...(await uploadMedia(this.app, client, file, changedCards(plan))),
-      );
+      const failedMedia = await uploadMedia(this.app, client, prepared.assets, changedCards(plan), mediaWarnings);
+      const executable = {
+        ...plan,
+        create: plan.create.filter(card => !failedMedia.has(card)),
+        update: plan.update.filter(item => !failedMedia.has(item.card)),
+        migrate: plan.migrate.filter(item => !failedMedia.has(item.card)),
+      };
       if (path !== file.path || (await this.app.vault.read(file)) !== source)
         throw new Error("The note changed during sync. Retry the sync.");
       const result = await new SyncEngine(client).apply(
-        plan,
+        executable,
         deck,
         `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(file.path)}`,
         this.managedTags(),
