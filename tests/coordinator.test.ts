@@ -10,7 +10,9 @@ import { approveSync } from "../src/sync-preview-modal";
 vi.mock("obsidian", async (importOriginal) => ({
   ...(await importOriginal()),
   PluginSettingTab: class {},
-  Modal: class {},
+  Modal: class {
+    open() {}
+  },
   Notice: class {},
 }));
 vi.mock("../src/conflict-modal", () => ({
@@ -114,4 +116,74 @@ it("allows repeated unchanged syncs with a read-only Anki client", async () => {
   expect(await f.sync()).toBe("unchanged");
   expect(await f.sync()).toBe("unchanged");
   expect(f.client.updateNoteFields).not.toHaveBeenCalled();
+});
+
+vi.mock("../src/legacy-modal", () => ({
+  chooseLegacy: async () => "transfer",
+  chooseLegacyText: async () => "remote",
+}));
+
+it("stages legacy text through cancellation, then recovers a lost conversion response", async () => {
+  const id = 1782105586791;
+  const file = { path: "old.md", name: "old.md" } as TFile;
+  const original = `Q::Local ^${id}\n`;
+  let source = original;
+  const app = {
+    vault: {
+      getName: () => "Vault",
+      getMarkdownFiles: () => [file],
+      read: async () => source,
+      process: async (_: TFile, edit: (s: string) => string) => {
+        source = edit(source);
+      },
+    },
+  };
+  const state = createState();
+  const note = {
+    noteId: id,
+    modelName: "Obsidian-basic",
+    cards: [7],
+    tags: [],
+    fields: { Front: { value: "Q" }, Back: { value: "Remote" } },
+  };
+  const updateNoteModel = vi.fn(
+    async (_id: number, modelName: string, fields: Record<string, string>) => {
+      note.modelName = modelName;
+      Object.assign(note.fields, { ForgeKey: { value: fields.ForgeKey } });
+      throw new Error("lost response");
+    },
+  );
+  const client = {
+    version: async () => 6,
+    findNotes: async () => [id],
+    notesInfo: async () => [note],
+    cardsInfo: async () => [{ cardId: 7, note: id, ord: 0, reps: 2 }],
+    modelTemplates: async () => ({ Card: { Front: "{{Front}}" } }),
+    modelNames: async () => ["Anki Forge Basic"],
+    modelFieldNames: async () => ["Front", "Back", "Extra", "ForgeKey"],
+    createDeck: vi.fn(),
+    changeDeck: vi.fn(),
+    addTags: vi.fn(),
+    updateNoteFields: vi.fn(),
+    updateNoteModel,
+  };
+  const sync = () =>
+    new SyncCoordinator(
+      app as never,
+      { ...DEFAULT_SETTINGS, transferLegacyCards: true },
+      state,
+      vi.fn(),
+      () => client as never,
+    ).sync(file);
+  vi.mocked(approveSync).mockResolvedValueOnce(false);
+  expect(await sync()).toBe("cancelled");
+  expect(source).toBe(original);
+  expect(updateNoteModel).not.toHaveBeenCalled();
+  expect(await sync()).toBe("partial");
+  expect(source).toContain(`Remote ^${id}`);
+  expect(state.pendingTransfers).toHaveLength(1);
+  expect(await sync()).toBe("completed");
+  expect(source).toMatch(/^Q::Remote\n\^af-/);
+  expect(state.pendingTransfers).toHaveLength(0);
+  expect(updateNoteModel).toHaveBeenCalledTimes(1);
 });

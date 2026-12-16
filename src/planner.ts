@@ -66,5 +66,9 @@ export function planSync(
 }
 
 export function changedCards(plan: SyncPlan) {
-  return [...plan.create, ...plan.update.map(item => item.card), ...plan.migrate.map(item => item.card)];
+  return [
+    ...plan.create,
+    ...plan.update.map((item) => item.card),
+    ...plan.migrate.map((item) => item.card),
+  ];
 }

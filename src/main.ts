@@ -14,6 +14,7 @@ export default class AnkiForgePlugin extends Plugin {
   settings: Settings = DEFAULT_SETTINGS;
   private state: PluginState = createState();
   private coordinator!: SyncCoordinator;
+  private saving = Promise.resolve();
   async onload() {
     const data = (await this.loadData()) as Partial<Data> | null;
     this.settings = { ...DEFAULT_SETTINGS, ...data?.settings };
@@ -65,8 +66,14 @@ export default class AnkiForgePlugin extends Plugin {
     this.addCommand({
       id: "restore-forge-models",
       name: "Restore Forge templates and CSS",
-      callback: () => void maintainModels(this.app, new AnkiClient(this.settings.endpoint))
-        .catch(error => new Notice(`Forge model maintenance failed: ${String(error)}`)),
+      callback: () =>
+        void maintainModels(
+          this.app,
+          new AnkiClient(this.settings.endpoint),
+        ).catch(
+          (error) =>
+            new Notice(`Forge model maintenance failed: ${String(error)}`),
+        ),
     });
     this.addSettingTab(new SettingsTab(this.app, this));
     const status = this.addStatusBarItem();
@@ -126,11 +133,16 @@ export default class AnkiForgePlugin extends Plugin {
       }),
     );
   }
-  async saveSettings() {
-    await this.saveData({
-      settings: this.settings,
-      state: this.state,
-    } satisfies Data);
+  saveSettings(): Promise<void> {
+    // Different files can finish concurrently. Keep checkpoint writes ordered.
+    const save = this.saving.then(() =>
+      this.saveData({
+        settings: this.settings,
+        state: this.state,
+      } satisfies Data),
+    );
+    this.saving = save.catch(() => {});
+    return save;
   }
   private hasAnkiDeck(file: TFile): boolean {
     const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;

@@ -44,7 +44,12 @@ export interface PullSummary {
   conflicts: number;
   stateChanges: (
     | { key: string; type: "detach" }
-    | { key: string; type: "remote"; value: CardSnapshot; authored: CardSnapshot }
+    | {
+        key: string;
+        type: "remote";
+        value: CardSnapshot;
+        authored: CardSnapshot;
+      }
   )[];
 }
 export async function pullFromAnki(
@@ -54,16 +59,17 @@ export async function pullFromAnki(
   state: PluginState,
   options: Partial<ParserOptions> = {},
   managedTags: string[] = [],
-  reconciled?: {source: string; notes: AnkiNote[]},
+  reconciled?: { source: string; notes: AnkiNote[] },
 ): Promise<PullSummary> {
   const source = await app.vault.read(file);
-  if (reconciled && source !== reconciled.source) throw new Error("Note changed during reconciliation. Retry sync.");
+  if (reconciled && source !== reconciled.source)
+    throw new Error("Note changed during reconciliation. Retry sync.");
   const doc = parseMarkdown(source, options);
   assertValidDocument(doc);
   const tracked = doc.cards.filter((c) => c.key && state.cards[c.key]);
-  const notes = reconciled?.notes ?? await client.notesInfo(
-    tracked.map((c) => state.cards[c.key!]!.noteId),
-  );
+  const notes =
+    reconciled?.notes ??
+    (await client.notesInfo(tracked.map((c) => state.cards[c.key!]!.noteId)));
   const byId = new Map(notes.map((n) => [n.noteId, n]));
   const detached: string[] = [];
   const struck: typeof tracked = [];
@@ -75,7 +81,9 @@ export async function pullFromAnki(
     const key = card.key!;
     const stored = state.cards[key]!;
     if (stored.filePath && stored.filePath !== file.path)
-      throw new Error(`Forge key ${key} belongs to ${stored.filePath}. Sync manually to reconcile it.`);
+      throw new Error(
+        `Forge key ${key} belongs to ${stored.filePath}. Sync manually to reconcile it.`,
+      );
     const note = byId.get(stored.noteId);
     if (!note) {
       detached.push(key);
@@ -121,7 +129,16 @@ export async function pullFromAnki(
           resolve();
         }).open(),
       );
-      if (cancelled) return { source, cancelled: true, reviewed: byId, changed: 0, detached: 0, conflicts, stateChanges: [] };
+      if (cancelled)
+        return {
+          source,
+          cancelled: true,
+          reviewed: byId,
+          changed: 0,
+          detached: 0,
+          conflicts,
+          stateChanges: [],
+        };
     }
   }
   if (
@@ -132,7 +149,15 @@ export async function pullFromAnki(
       struck,
     ))
   )
-    return { source, cancelled: true, reviewed: byId, changed: 0, detached: 0, conflicts, stateChanges: [] };
+    return {
+      source,
+      cancelled: true,
+      reviewed: byId,
+      changed: 0,
+      detached: 0,
+      conflicts,
+      stateChanges: [],
+    };
   const updated = removeForgeMarkers(
     applyRemoteCards(source, changes, struck, doc.globalTags, options),
     detached,
@@ -142,9 +167,19 @@ export async function pullFromAnki(
     validateEdit(doc, reparsed, changes, struck);
     await app.vault.process(file, (current) => {
       if (current !== source)
-        throw new Error("The note changed while Anki edits were being reviewed. Retry the pull.");
+        throw new Error(
+          "The note changed while Anki edits were being reviewed. Retry the pull.",
+        );
       return updated;
     });
   }
-  return { source: updated, cancelled: false, reviewed: byId, changed: changes.length, detached: detached.length, conflicts, stateChanges };
+  return {
+    source: updated,
+    cancelled: false,
+    reviewed: byId,
+    changed: changes.length,
+    detached: detached.length,
+    conflicts,
+    stateChanges,
+  };
 }

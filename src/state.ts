@@ -43,14 +43,17 @@ export function commitSyncResult(
         source: sourceSnapshots.get(card.key) ?? snapshot(card),
         remote: {
           ...snapshot(card),
-          tags: [...new Set([...card.tags, ...preservedTags ?? []])].sort(),
+          tags: [...new Set([...card.tags, ...(preservedTags ?? [])])].sort(),
         },
         filePath,
         preservedTags,
       };
 }
 
-export function commitPullResult(state: PluginState, result: PullSummary): void {
+export function commitPullResult(
+  state: PluginState,
+  result: PullSummary,
+): void {
   for (const change of result.stateChanges) {
     if (change.type === "detach") delete state.cards[change.key];
     else {
@@ -59,7 +62,9 @@ export function commitPullResult(state: PluginState, result: PullSummary): void 
         stored.source = change.authored;
         stored.fingerprint = "";
         stored.remote = change.value;
-        stored.preservedTags = change.value.tags.filter(tag => !change.authored.tags.includes(tag));
+        stored.preservedTags = change.value.tags.filter(
+          (tag) => !change.authored.tags.includes(tag),
+        );
       }
     }
   }

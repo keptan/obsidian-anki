@@ -115,6 +115,7 @@ export function applyRemoteCards(
 }
 
 export function removeForgeMarkers(source: string, keys: string[]): string {
+  if (!keys.length) return source;
   const remove = new Set(keys);
   return scanMarkdown(source)
     .lines.map(({ start, end, text, hidden }) => {

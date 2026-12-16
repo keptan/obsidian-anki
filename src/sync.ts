@@ -20,7 +20,12 @@ export interface SyncSummary {
 }
 export interface SyncResult {
   summary: SyncSummary;
-  succeeded: { card: ParsedCard; noteId: number; preservedTags?: string[]; needsRetry?: boolean }[];
+  succeeded: {
+    card: ParsedCard;
+    noteId: number;
+    preservedTags?: string[];
+    needsRetry?: boolean;
+  }[];
   deletedIds: number[];
   migratedIds: number[];
 }
@@ -61,29 +66,59 @@ export class SyncEngine {
     for (const { card, existing } of plan.migrate ?? []) {
       let attempted = false;
       try {
-        const pending = await preflightTransfer(this.anki, existing, card, model(card));
-        const preservedTags = existing.tags.filter(tag => !card.tags.includes(tag) && !managedTags.includes(tag));
+        const pending = await preflightTransfer(
+          this.anki,
+          existing,
+          card,
+          model(card),
+        );
+        const preservedTags = existing.tags.filter(
+          (tag) => !card.tags.includes(tag) && !managedTags.includes(tag),
+        );
         const remote = snapshot(card);
         remote.tags = [...new Set([...remote.tags, ...preservedTags])].sort();
-        await checkpoint?.({ ...pending, baseline: {
-          noteId: existing.noteId, fingerprint: "", deck, remote, preservedTags,
-        }});
-        const tags = [...new Set([...existing.tags, ...card.tags, ...managedTags])];
+        await checkpoint?.({
+          ...pending,
+          baseline: {
+            noteId: existing.noteId,
+            fingerprint: "",
+            deck,
+            remote,
+            preservedTags,
+          },
+        });
+        const tags = [
+          ...new Set([...existing.tags, ...card.tags, ...managedTags]),
+        ];
         attempted = true;
-        await this.anki.updateNoteModel(existing.noteId, model(card), renderCard(card, sourceLink), tags);
+        await this.anki.updateNoteModel(
+          existing.noteId,
+          model(card),
+          renderCard(card, sourceLink),
+          tags,
+        );
         const [after] = await this.anki.notesInfo([existing.noteId]);
         await verifyTransfer(this.anki, pending, after, true);
-        const entry = { card, noteId: existing.noteId, needsRetry: true,
-          preservedTags };
+        const entry = {
+          card,
+          noteId: existing.noteId,
+          needsRetry: true,
+          preservedTags,
+        };
         succeeded.push(entry);
         migratedIds.push(existing.noteId);
         summary.migrated++;
-        await this.anki.changeDeck(pending.cards.map(c => c.cardId), deck);
+        await this.anki.changeDeck(
+          pending.cards.map((c) => c.cardId),
+          deck,
+        );
         entry.needsRetry = false;
       } catch (error) {
         if (attempted && card.key && !migratedIds.includes(existing.noteId))
           summary.uncertainKeys.push(card.key);
-        summary.failures.push(`Line ${card.range.line}, legacy note ${existing.noteId}: ${error instanceof Error ? error.message : String(error)}`);
+        summary.failures.push(
+          `Line ${card.range.line}, legacy note ${existing.noteId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
     if (plan.create.length) {
@@ -136,7 +171,11 @@ export class SyncEngine {
           throw new Error(
             `Card type changed from ${existing.modelName} to ${model(card)}. This needs an Anki note model migration.`,
           );
-        const wanted = new Set([...card.tags, ...managedTags, ...preservedTags ?? []]);
+        const wanted = new Set([
+          ...card.tags,
+          ...managedTags,
+          ...(preservedTags ?? []),
+        ]);
         const current = new Set(existing.tags);
         await this.anki.updateNoteFields(noteId, renderCard(card, sourceLink));
         const added = [...wanted].filter((tag) => !current.has(tag));
@@ -199,9 +238,13 @@ export class SyncEngine {
         await this.anki.createModel(definition);
       else {
         const fields = await this.anki.modelFieldNames(definition.modelName);
-        const missing = definition.inOrderFields.filter(field => !fields.includes(field));
+        const missing = definition.inOrderFields.filter(
+          (field) => !fields.includes(field),
+        );
         if (missing.length)
-          throw new Error(`${definition.modelName} lacks ${missing.join(", ")}. Run Restore Forge templates and CSS to repair it.`);
+          throw new Error(
+            `${definition.modelName} lacks ${missing.join(", ")}. Run Restore Forge templates and CSS to repair it.`,
+          );
       }
     }
   }

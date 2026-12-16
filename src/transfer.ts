@@ -27,16 +27,35 @@ export async function preflightTransfer(
       "Incompatible legacy model or card count. Transfer skipped.",
     );
   // updateNoteModel clears every old field, including user-added fields.
-  const groups = card.kind === "cloze" ? [["cloze", "text", "front"]] : [["front", "question"], ["back", "answer"]];
-  const names = Object.keys(note.fields).map(name => name.toLowerCase());
-  const mapped = groups.map(group => group.find(name => names.includes(name)));
-  const extra = Object.entries(note.fields).filter(([name, field]) =>
-    field.value.trim() && name.toLowerCase() !== "source" && !mapped.includes(name.toLowerCase()));
-  if (extra.length) throw new Error(`Transfer would discard fields: ${extra.map(([name]) => name).join(", ")}.`);
+  const groups =
+    card.kind === "cloze"
+      ? [["cloze", "text", "front"]]
+      : [
+          ["front", "question"],
+          ["back", "answer"],
+        ];
+  const names = Object.keys(note.fields).map((name) => name.toLowerCase());
+  const mapped = groups.map((group) =>
+    group.find((name) => names.includes(name)),
+  );
+  const extra = Object.entries(note.fields).filter(
+    ([name, field]) =>
+      field.value.trim() &&
+      name.toLowerCase() !== "source" &&
+      !mapped.includes(name.toLowerCase()),
+  );
+  if (extra.length)
+    throw new Error(
+      `Transfer would discard fields: ${extra.map(([name]) => name).join(", ")}.`,
+    );
   const templates = Object.values(await client.modelTemplates(target));
-  if (templates.length !== (card.kind === "reversed" ? 2 : 1) ||
-      (card.kind === "cloze") !== templates.some(t => /{{cloze:/i.test(t.Front)))
-    throw new Error("The destination templates do not match the expected card type.");
+  if (
+    templates.length !== (card.kind === "reversed" ? 2 : 1) ||
+    (card.kind === "cloze") !== templates.some((t) => /{{cloze:/i.test(t.Front))
+  )
+    throw new Error(
+      "The destination templates do not match the expected card type.",
+    );
   const info = await client.cardsInfo(ids);
   const cards = info.map(({ cardId, ord, reps, note: owner }) => {
     if (owner !== note.noteId || !ids.includes(cardId) || !ordinals.delete(ord))

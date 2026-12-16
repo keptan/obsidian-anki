@@ -34,7 +34,11 @@ export class AnkiClient {
         timer = window.setTimeout(
           () =>
             reject(
-              new AnkiError(`Timed out after ${this.timeoutMs}ms`, action, true),
+              new AnkiError(
+                `Timed out after ${this.timeoutMs}ms`,
+                action,
+                true,
+              ),
             ),
           this.timeoutMs,
         );
@@ -43,7 +47,12 @@ export class AnkiClient {
       if (response.status < 200 || response.status >= 300)
         throw new AnkiError(`HTTP ${response.status}`, action, true);
       const body = response.json as InvokeResponse<T>;
-      if (!body || typeof body !== "object" || !("result" in body) || !("error" in body))
+      if (
+        !body ||
+        typeof body !== "object" ||
+        !("result" in body) ||
+        !("error" in body)
+      )
         throw new AnkiError("Malformed AnkiConnect response", action, true);
       if (body.error) throw new AnkiError(body.error, action);
       return body.result;
@@ -75,7 +84,10 @@ export class AnkiClient {
     return this.invoke<null>("modelFieldAdd", { modelName, fieldName });
   }
   modelTemplates(modelName: string) {
-    return this.invoke<Record<string, {Front: string; Back: string}>>("modelTemplates", {modelName});
+    return this.invoke<Record<string, { Front: string; Back: string }>>(
+      "modelTemplates",
+      { modelName },
+    );
   }
   updateModelTemplates(
     name: string,
@@ -106,11 +118,17 @@ export class AnkiClient {
       : Promise.resolve(null);
   }
   storeMediaFile(filename: string, data: string) {
-    return this.invoke<string>("storeMediaFile", { filename, data, deleteExisting: false });
+    return this.invoke<string>("storeMediaFile", {
+      filename,
+      data,
+      deleteExisting: false,
+    });
   }
   notesInfo(notes: number[]) {
     return notes.length
-      ? this.invoke<(AnkiNote | null)[]>("notesInfo", { notes }).then(rows => rows.filter((row): row is AnkiNote => !!row?.noteId))
+      ? this.invoke<(AnkiNote | null)[]>("notesInfo", { notes }).then((rows) =>
+          rows.filter((row): row is AnkiNote => !!row?.noteId),
+        )
       : Promise.resolve([]);
   }
   addNote(note: AnkiCreateNote) {
@@ -130,8 +148,15 @@ export class AnkiClient {
   updateNoteFields(id: number, fields: Record<string, string>) {
     return this.invoke<null>("updateNoteFields", { note: { id, fields } });
   }
-  updateNoteModel(id: number, modelName: string, fields: Record<string, string>, tags: string[]) {
-    return this.invoke<null>("updateNoteModel", { note: { id, modelName, fields, tags } });
+  updateNoteModel(
+    id: number,
+    modelName: string,
+    fields: Record<string, string>,
+    tags: string[],
+  ) {
+    return this.invoke<null>("updateNoteModel", {
+      note: { id, modelName, fields, tags },
+    });
   }
   addTags(notes: number[], tags: string) {
     return this.invoke<null>("addTags", { notes, tags });

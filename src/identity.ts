@@ -38,14 +38,19 @@ export async function verifyTargets(
   for (const { card, existing } of plan.update)
     assertIdentity(existing, card.key!);
   const deleting = new Set(plan.remove);
+  const verified = new Set<number>();
   for (const [key, stored] of Object.entries(state.cards)) {
     if (!deleting.has(stored.noteId)) continue;
     if (stored.filePath !== filePath)
       throw new Error("Card moved during review. Retry the sync.");
     const note = fresh.get(stored.noteId);
     if (note) assertIdentity(note, key);
-    deleting.delete(stored.noteId);
+    if (verified.has(stored.noteId))
+      throw new Error(
+        "Different Forge keys refer to the same deletion target.",
+      );
+    verified.add(stored.noteId);
   }
-  if (deleting.size)
+  if (deleting.size !== verified.size)
     throw new Error("Card ownership changed during review. Retry the sync.");
 }
