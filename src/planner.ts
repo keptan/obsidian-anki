@@ -64,3 +64,7 @@ export function planSync(
     .map(([, value]) => value.noteId);
   return { cards, create, migrate, update, remove, unchanged };
 }
+
+export function changedCards(plan: SyncPlan) {
+  return [...plan.create, ...plan.update.map(item => item.card), ...plan.migrate.map(item => item.card)];
+}

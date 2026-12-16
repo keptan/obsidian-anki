@@ -1,6 +1,7 @@
+export const MODEL_VERSION = 1;
 /** Static Anki note models managed by Forge. */
 export function modelDefinitions() {
-  const css = `
+  const css = `/* Forge v${MODEL_VERSION} */
 .card{box-sizing:border-box;max-width:760px;margin:0 auto;padding:28px 22px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;font-size:20px;line-height:1.55;text-align:center;color:#25232a;background:#faf9fc}
 .forge-card{width:100%}.forge-content>p:first-child{margin-top:0}.forge-content>p:last-child{margin-bottom:0}
 .forge-answer{font-weight:500}.forge-divider{height:1px;border:0;background:#ddd8e5;margin:24px auto;max-width:560px}

@@ -1,3 +1,4 @@
+import { maintainModels } from "./model-maintenance";
 import { Notice, Plugin, TFile } from "obsidian";
 import { AnkiClient } from "./anki";
 import { SyncCoordinator, type SyncOutcome } from "./coordinator";
@@ -60,6 +61,12 @@ export default class AnkiForgePlugin extends Plugin {
           );
         return true;
       },
+    });
+    this.addCommand({
+      id: "restore-forge-models",
+      name: "Restore Forge templates and CSS",
+      callback: () => void maintainModels(this.app, new AnkiClient(this.settings.endpoint))
+        .catch(error => new Notice(`Forge model maintenance failed: ${String(error)}`)),
     });
     this.addSettingTab(new SettingsTab(this.app, this));
     const status = this.addStatusBarItem();

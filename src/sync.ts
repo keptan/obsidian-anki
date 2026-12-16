@@ -6,7 +6,7 @@ import { modelDefinitions } from "./models";
 import { preflightTransfer, verifyTransfer } from "./transfer";
 import type { PendingTransfer } from "./domain";
 
-import type { SyncPlan } from "./planner";
+import { changedCards, type SyncPlan } from "./planner";
 export { type SyncPlan, isZeroingPlan, planSync } from "./planner";
 
 export interface SyncSummary {
@@ -53,8 +53,11 @@ export class SyncEngine {
     const succeeded: SyncResult["succeeded"] = [];
     const deletedIds: number[] = [];
     const migratedIds: number[] = [];
-    await this.ensureModels(plan.cards);
-    await this.anki.createDeck(deck);
+    const changed = changedCards(plan);
+    if (changed.length) {
+      await this.ensureModels(changed);
+      await this.anki.createDeck(deck);
+    }
     for (const { card, existing } of plan.migrate ?? []) {
       let attempted = false;
       try {
@@ -148,7 +151,7 @@ export class SyncEngine {
       }
     }
     try {
-      await this.anki.deleteNotes(plan.remove);
+      if (plan.remove.length) await this.anki.deleteNotes(plan.remove);
       deletedIds.push(...plan.remove);
       summary.deleted = plan.remove.length;
     } catch (error) {
@@ -182,7 +185,7 @@ export class SyncEngine {
 
   private async ensureModels(cards: ParsedCard[]) {
     const existing = new Set(await this.anki.modelNames());
-    const { definitions, css } = modelDefinitions();
+    const { definitions } = modelDefinitions();
     const required = new Set<string>(cards.map((card) => model(card)));
     for (const definition of definitions.filter((item) =>
       required.has(item.modelName),
@@ -191,27 +194,9 @@ export class SyncEngine {
         await this.anki.createModel(definition);
       else {
         const fields = await this.anki.modelFieldNames(definition.modelName);
-        // Extra fields may contain user-authored data across the entire model.
-        // Forge owns its required fields, but must not delete fields it did not create.
-        for (const field of definition.inOrderFields)
-          if (!fields.includes(field))
-            await this.anki.modelFieldAdd(definition.modelName, field);
-        for (const [index, field] of definition.inOrderFields.entries())
-          await this.anki.modelFieldReposition(
-            definition.modelName,
-            field,
-            index,
-          );
-        await this.anki.updateModelTemplates(
-          definition.modelName,
-          Object.fromEntries(
-            definition.cardTemplates.map((template) => [
-              template.Name,
-              { Front: template.Front, Back: template.Back },
-            ]),
-          ),
-        );
-        await this.anki.updateModelStyling(definition.modelName, css);
+        const missing = definition.inOrderFields.filter(field => !fields.includes(field));
+        if (missing.length)
+          throw new Error(`${definition.modelName} lacks ${missing.join(", ")}. Run Restore Forge templates and CSS to repair it.`);
       }
     }
   }

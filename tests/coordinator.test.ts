@@ -108,3 +108,10 @@ it("rejects stale identity and an answer that would steal the marker", async () 
     log.mockRestore();
   }
 });
+
+it("allows repeated unchanged syncs with a read-only Anki client", async () => {
+  const f = setup("A", "A");
+  expect(await f.sync()).toBe("unchanged");
+  expect(await f.sync()).toBe("unchanged");
+  expect(f.client.updateNoteFields).not.toHaveBeenCalled();
+});

@@ -1,3 +1,4 @@
+import { changedCards } from "./planner";
 import { recoverTransfers } from "./transfer";
 import { validateEdit } from "./validation";
 import { verifyTargets } from "./identity";
@@ -201,7 +202,7 @@ export class SyncCoordinator {
         provisionalKeys = marked.keys;
       }
       mediaWarnings.push(
-        ...(await uploadMedia(this.app, client, file, prepared.cards)),
+        ...(await uploadMedia(this.app, client, file, changedCards(plan))),
       );
       if (path !== file.path || (await this.app.vault.read(file)) !== source)
         throw new Error("The note changed during sync. Retry the sync.");
