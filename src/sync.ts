@@ -1,7 +1,7 @@
 import type { AnkiCreateNote } from "./anki";
 import { AnkiClient, AnkiError } from "./anki";
 import type { ParsedCard } from "./domain";
-import { renderCard } from "./render";
+import { renderCard, snapshot } from "./render";
 import { modelDefinitions } from "./models";
 import { preflightTransfer, verifyTransfer } from "./transfer";
 import type { PendingTransfer } from "./domain";
@@ -62,14 +62,19 @@ export class SyncEngine {
       let attempted = false;
       try {
         const pending = await preflightTransfer(this.anki, existing, card, model(card));
-        await checkpoint?.(pending);
+        const preservedTags = existing.tags.filter(tag => !card.tags.includes(tag) && !managedTags.includes(tag));
+        const remote = snapshot(card);
+        remote.tags = [...new Set([...remote.tags, ...preservedTags])].sort();
+        await checkpoint?.({ ...pending, baseline: {
+          noteId: existing.noteId, fingerprint: "", deck, remote, preservedTags,
+        }});
         const tags = [...new Set([...existing.tags, ...card.tags, ...managedTags])];
         attempted = true;
         await this.anki.updateNoteModel(existing.noteId, model(card), renderCard(card, sourceLink), tags);
         const [after] = await this.anki.notesInfo([existing.noteId]);
-        await verifyTransfer(this.anki, pending, after);
+        await verifyTransfer(this.anki, pending, after, true);
         const entry = { card, noteId: existing.noteId, needsRetry: true,
-          preservedTags: existing.tags.filter((tag) => !card.tags.includes(tag) && !managedTags.includes(tag)) };
+          preservedTags };
         succeeded.push(entry);
         migratedIds.push(existing.noteId);
         summary.migrated++;

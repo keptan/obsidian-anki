@@ -74,15 +74,8 @@ export class AnkiClient {
   modelFieldAdd(modelName: string, fieldName: string) {
     return this.invoke<null>("modelFieldAdd", { modelName, fieldName });
   }
-  modelFieldRemove(modelName: string, fieldName: string) {
-    return this.invoke<null>("modelFieldRemove", { modelName, fieldName });
-  }
-  modelFieldReposition(modelName: string, fieldName: string, index: number) {
-    return this.invoke<null>("modelFieldReposition", {
-      modelName,
-      fieldName,
-      index,
-    });
+  modelTemplates(modelName: string) {
+    return this.invoke<Record<string, {Front: string; Back: string}>>("modelTemplates", {modelName});
   }
   updateModelTemplates(
     name: string,
@@ -113,7 +106,7 @@ export class AnkiClient {
       : Promise.resolve(null);
   }
   storeMediaFile(filename: string, data: string) {
-    return this.invoke<string>("storeMediaFile", { filename, data });
+    return this.invoke<string>("storeMediaFile", { filename, data, deleteExisting: false });
   }
   notesInfo(notes: number[]) {
     return notes.length
@@ -167,4 +160,5 @@ export interface AnkiCardInfo {
   cardId: number;
   note: number;
   ord: number;
+  reps: number;
 }

@@ -100,16 +100,26 @@ export class SyncCoordinator {
       }
       const recovery = await recoverTransfers(client, this.state, parsed.cards);
       if (recovery.pending.length) {
-        if (recovery.retry.length) {
-          const restored = removeForgeMarkers(source, recovery.retry);
+        const converted = recovery.pending.filter(item => !recovery.retry.includes(item.key));
+        const verifiedKeys = new Set(converted.map(item => item.key));
+        const cleaned = removeLegacyIds(source, converted.map(item => item.noteId),
+          parsed.cards.filter(card => card.key && verifiedKeys.has(card.key)));
+        const restored = removeForgeMarkers(cleaned, recovery.retry);
+        if (restored !== source) {
+          const checked = parseMarkdown(restored, this.parserOptions());
+          const expected = parsed.cards.map(card => card.key && recovery.retry.includes(card.key)
+            ? { ...card, key: undefined } : card);
+          validateEdit({ ...parsed, cards: expected }, checked);
           await this.app.vault.process(file, (current) => {
-            if (current !== source)
-              throw new Error("The note changed during recovery.");
+            if (current !== source) throw new Error("The note changed during recovery.");
             return restored;
           });
           source = restored;
-          parsed = parseMarkdown(source, this.parserOptions());
-          assertValidDocument(parsed);
+          parsed = checked;
+        }
+        for (const item of converted) {
+          if (item.baseline && !this.state.cards[item.key])
+            this.state.cards[item.key] = item.baseline;
         }
         this.state.pendingTransfers = this.state.pendingTransfers?.filter(
           (p) => !recovery.pending.includes(p),
@@ -218,15 +228,21 @@ export class SyncCoordinator {
         `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(file.path)}`,
         this.managedTags(),
         async (item) => {
+          if (item.baseline) {
+            item.baseline.source = sourceSnapshots.get(item.key);
+            item.baseline.filePath = file.path;
+          }
           (this.state.pendingTransfers ??= []).push(item);
-          await this.saveSettings();
+          try {
+            await this.saveSettings();
+          } catch (error) {
+            this.state.pendingTransfers = this.state.pendingTransfers.filter(p => p !== item);
+            throw error;
+          }
         },
       );
       provisionalKeys = provisionalKeys.filter(
         (key) => !result.summary.uncertainKeys.includes(key),
-      );
-      this.state.pendingTransfers = this.state.pendingTransfers?.filter(
-        (p) => !result.migratedIds.includes(p.noteId),
       );
       commitSyncResult(this.state, result, deck, file.path, sourceSnapshots);
       if (adoptions.length) await this.saveSettings();
@@ -255,6 +271,9 @@ export class SyncCoordinator {
             return cleaned;
           });
       }
+      this.state.pendingTransfers = this.state.pendingTransfers?.filter(
+        (p) => !result.migratedIds.includes(p.noteId),
+      );
       const summary = result.summary;
       const failedKeys = provisionalKeys.filter(
         (key) => !this.state.cards[key] && !summary.uncertainKeys.includes(key),

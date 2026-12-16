@@ -92,7 +92,8 @@ describe("older Anki cards", () => {
     expect(plan.migrate).toHaveLength(1);
     const updateNoteModel = vi.fn(async () => null);
     const fake = {
-      cardsInfo: async () => [{ cardId: old.noteId, note: old.noteId, ord: 0 }],
+      modelTemplates: async () => ({ Card: { Front: "{{Front}}" } }),
+      cardsInfo: async () => [{ cardId: old.noteId, note: old.noteId, ord: 0, reps: 4 }],
       modelNames: async () => [], createModel: async () => 1, createDeck: async () => 1,
       updateNoteModel, notesInfo: async () => [{ ...old, modelName: "Anki Forge Basic",
         fields: { ...old.fields, ForgeKey: { value: "newkey" } } }],
@@ -113,7 +114,8 @@ describe("older Anki cards", () => {
     const old = note(1782105586791, "One", "Answer");
     const plan = planSync([card], createState(), new Map(), "note.md", "New", new Set(), new Map([["newkey", old]]));
     const fake = {
-      cardsInfo: async () => [{ cardId: old.noteId, note: old.noteId, ord: 0 }],
+      modelTemplates: async () => ({ Card: { Front: "{{Front}}" } }),
+      cardsInfo: async () => [{ cardId: old.noteId, note: old.noteId, ord: 0, reps: 4 }],
       modelNames: async () => [], createModel: async () => 1, createDeck: async () => 1,
       updateNoteModel: async () => null,
       notesInfo: async () => [{ ...old, modelName: "Anki Forge Basic", cards: [9],

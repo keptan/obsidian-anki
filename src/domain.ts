@@ -53,7 +53,8 @@ export interface PluginState {
 export interface PendingTransfer {
   key: string;
   noteId: number;
-  cards: { cardId: number; ord: number }[];
+  cards: { cardId: number; ord: number; reps: number }[];
+  baseline?: StoredCard;
   oldModel: string;
   target: string;
 }

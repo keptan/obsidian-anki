@@ -26,13 +26,24 @@ export async function preflightTransfer(
     throw new Error(
       "Incompatible legacy model or card count. Transfer skipped.",
     );
+  // updateNoteModel clears every old field, including user-added fields.
+  const groups = card.kind === "cloze" ? [["cloze", "text", "front"]] : [["front", "question"], ["back", "answer"]];
+  const names = Object.keys(note.fields).map(name => name.toLowerCase());
+  const mapped = groups.map(group => group.find(name => names.includes(name)));
+  const extra = Object.entries(note.fields).filter(([name, field]) =>
+    field.value.trim() && name.toLowerCase() !== "source" && !mapped.includes(name.toLowerCase()));
+  if (extra.length) throw new Error(`Transfer would discard fields: ${extra.map(([name]) => name).join(", ")}.`);
+  const templates = Object.values(await client.modelTemplates(target));
+  if (templates.length !== (card.kind === "reversed" ? 2 : 1) ||
+      (card.kind === "cloze") !== templates.some(t => /{{cloze:/i.test(t.Front)))
+    throw new Error("The destination templates do not match the expected card type.");
   const info = await client.cardsInfo(ids);
-  const cards = info.map(({ cardId, ord, note: owner }) => {
+  const cards = info.map(({ cardId, ord, reps, note: owner }) => {
     if (owner !== note.noteId || !ids.includes(cardId) || !ordinals.delete(ord))
       throw new Error(
         "Card positions differ. Transfer would risk review history.",
       );
-    return { cardId, ord };
+    return { cardId, ord, reps };
   });
   if (ordinals.size || new Set(cards.map((c) => c.cardId)).size !== ids.length)
     throw new Error("Cannot verify every original Anki card.");
@@ -49,6 +60,7 @@ export async function verifyTransfer(
   client: AnkiClient,
   pending: PendingTransfer,
   note?: AnkiNote,
+  immediate = false,
 ) {
   if (
     !note ||
@@ -68,12 +80,13 @@ export async function verifyTransfer(
         (now) =>
           now.cardId === c.cardId &&
           now.ord === c.ord &&
+          (!immediate || now.reps === c.reps) &&
           now.note === pending.noteId,
       ),
     )
   )
     throw new Error(
-      "Anki changed the card positions. Review the transfer in Anki.",
+      "Anki changed the card positions or review counts. Review the transfer in Anki.",
     );
 }
 
