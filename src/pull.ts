@@ -1,3 +1,4 @@
+import { assertIdentity } from "./identity";
 import { htmlToMarkdown, type App, type TFile } from "obsidian";
 import type { AnkiClient, AnkiNote } from "./anki";
 import { ConflictModal } from "./conflict-modal";
@@ -34,6 +35,8 @@ function remoteSnapshot(note: AnkiNote, fallback: CardSnapshot): CardSnapshot {
 }
 
 export interface PullSummary {
+  cancelled: boolean;
+  reviewed: Map<number, AnkiNote>;
   changed: number;
   detached: number;
   conflicts: number;
@@ -67,6 +70,8 @@ export async function pullFromAnki(
   for (const card of tracked) {
     const key = card.key!;
     const stored = state.cards[key]!;
+    if (stored.filePath && stored.filePath !== file.path)
+      throw new Error(`Forge key ${key} belongs to ${stored.filePath}. Sync manually to reconcile it.`);
     const note = byId.get(stored.noteId);
     if (!note) {
       detached.push(key);
@@ -74,6 +79,7 @@ export async function pullFromAnki(
       stateChanges.push({ key, type: "detach" });
       continue;
     }
+    assertIdentity(note, key);
     const local = snapshot(card);
     const remote = remoteSnapshot(
       note,
@@ -103,7 +109,7 @@ export async function pullFromAnki(
           resolve();
         }).open(),
       );
-      if (cancelled) return { changed: 0, detached: 0, conflicts, stateChanges: [] };
+      if (cancelled) return { cancelled: true, reviewed: byId, changed: 0, detached: 0, conflicts, stateChanges: [] };
     }
   }
   if (
@@ -114,7 +120,7 @@ export async function pullFromAnki(
       struck,
     ))
   )
-    return { changed: 0, detached: 0, conflicts, stateChanges: [] };
+    return { cancelled: true, reviewed: byId, changed: 0, detached: 0, conflicts, stateChanges: [] };
   const updated = removeForgeMarkers(
     applyRemoteCards(source, changes, struck, doc.globalTags),
     detached,
@@ -132,5 +138,5 @@ export async function pullFromAnki(
       return updated;
     });
   }
-  return { changed: changes.length, detached: detached.length, conflicts, stateChanges };
+  return { cancelled: false, reviewed: byId, changed: changes.length, detached: detached.length, conflicts, stateChanges };
 }

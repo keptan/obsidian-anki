@@ -1,3 +1,4 @@
+import { verifyTargets } from "./identity";
 import { Notice, Plugin, TFile } from "obsidian";
 import { AnkiClient } from "./anki";
 import type { PluginState } from "./domain";
@@ -200,7 +201,9 @@ export default class AnkiForgePlugin extends Plugin {
       );
       // Reconciliation must precede pulling. This lets a copied/imported note
       // adopt its existing Anki notes before either side is changed.
-      await this.pullChanges(client, file);
+      const pull = await this.pullChanges(client, file);
+      if (pull.cancelled) return;
+      if (pull.changed || pull.detached) await this.saveSettings();
       source = await this.app.vault.read(file);
       parsed = parseMarkdown(source, this.parserOptions());
       assertValidDocument(parsed);
@@ -263,24 +266,12 @@ export default class AnkiForgePlugin extends Plugin {
           card.key ? [[card.key, snapshot(card)] as const] : [],
         ),
       );
-      const ids = [
-        ...new Set(
-          parsed.cards.flatMap((c) =>
-            c.key && this.state.cards[c.key]
-              ? [this.state.cards[c.key]!.noteId]
-              : [],
-          ),
-        ),
-      ];
       const prepared = await expandNoteEmbeds(
         this.app,
         file,
         parsed.cards,
       );
       const mediaWarnings = prepared.warnings;
-      const existing = new Map(
-        (await client.notesInfo(ids)).map((note) => [note.noteId, note]),
-      );
       const parentPath = file.parent?.path;
       const deck =
         parsed.deck ??
@@ -291,7 +282,7 @@ export default class AnkiForgePlugin extends Plugin {
       const plan = planSync(
         prepared.cards,
         this.state,
-        existing,
+        pull.reviewed,
         file.path,
         deck,
         findForgeMarkers(source),
@@ -311,6 +302,7 @@ export default class AnkiForgePlugin extends Plugin {
       }
       if ((await this.app.vault.read(file)) !== source)
         throw new Error("The note changed during sync. Retry the sync.");
+      await verifyTargets(client, this.state, plan, file.path);
       mediaWarnings.push(
         ...(await uploadMedia(this.app, client, file, prepared.cards)),
       );
@@ -372,6 +364,7 @@ export default class AnkiForgePlugin extends Plugin {
     for (const card of cards)
       if (card.key) {
         const ids = await client.findNotes(`ForgeKey:${card.key}`);
+        if (ids.length > 1) throw new Error(`Multiple Anki notes share Forge key ${card.key}. Resolve the duplicate first.`);
         const stored = this.state.cards[card.key];
         if (
           stored?.filePath &&
@@ -401,10 +394,6 @@ export default class AnkiForgePlugin extends Plugin {
           stored.filePath = filePath;
           stored.fingerprint = "";
         }
-        if (ids.length > 1)
-          warnings.push(
-            `Line ${card.range.line}: ${ids.length} Anki notes share Forge key ${card.key}. Forge will not create another; remove the unwanted duplicate manually.`,
-          );
       }
     return warnings;
   }

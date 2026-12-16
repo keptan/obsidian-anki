@@ -52,7 +52,7 @@ function fixture(localAnswer: string, remoteAnswer: string) {
     noteId: 7,
     modelName: "Anki Forge Basic",
     tags: [],
-    fields: { Front: { value: "<p>Q</p>" }, Back: { value: `<p>${remoteAnswer}</p>` } },
+    fields: { ForgeKey: { value: "key" }, Front: { value: "<p>Q</p>" }, Back: { value: `<p>${remoteAnswer}</p>` } },
   };
   const app = {
     vault: {
