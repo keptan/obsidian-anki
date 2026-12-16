@@ -92,6 +92,7 @@ describe("older Anki cards", () => {
     expect(plan.migrate).toHaveLength(1);
     const updateNoteModel = vi.fn(async () => null);
     const fake = {
+      cardsInfo: async () => [{ cardId: old.noteId, note: old.noteId, ord: 0 }],
       modelNames: async () => [], createModel: async () => 1, createDeck: async () => 1,
       updateNoteModel, notesInfo: async () => [{ ...old, modelName: "Anki Forge Basic",
         fields: { ...old.fields, ForgeKey: { value: "newkey" } } }],
@@ -112,6 +113,7 @@ describe("older Anki cards", () => {
     const old = note(1782105586791, "One", "Answer");
     const plan = planSync([card], createState(), new Map(), "note.md", "New", new Set(), new Map([["newkey", old]]));
     const fake = {
+      cardsInfo: async () => [{ cardId: old.noteId, note: old.noteId, ord: 0 }],
       modelNames: async () => [], createModel: async () => 1, createDeck: async () => 1,
       updateNoteModel: async () => null,
       notesInfo: async () => [{ ...old, modelName: "Anki Forge Basic", cards: [9],
@@ -119,11 +121,11 @@ describe("older Anki cards", () => {
       deleteNotes: async () => null,
     };
     const result = await new SyncEngine(fake as never).apply(plan, "New", "source");
-    expect(result.succeeded[0]?.needsRetry).toBe(true);
+    expect(result.succeeded).toEqual([]);
+    expect(result.summary.uncertainKeys).toEqual(["newkey"]);
     const state = createState();
     commitSyncResult(state, result, "New", "note.md", new Map());
-    expect(state.cards.newkey?.noteId).toBe(old.noteId);
-    expect(state.cards.newkey?.fingerprint).toBe("");
+    expect(state.cards.newkey).toBeUndefined();
     expect(result.summary.failures[0]).toContain("changed the card IDs");
   });
 });

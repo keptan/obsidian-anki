@@ -17,6 +17,7 @@ export function createState(): PluginState {
 export function loadState(persisted?: PluginState): PluginState {
   const state = createState();
   if (!persisted?.cards) return state;
+  state.pendingTransfers = persisted.pendingTransfers;
   for (const [key, card] of Object.entries(persisted.cards))
     if (!unsafeCardKeys.has(key)) state.cards[key] = card;
   return state;

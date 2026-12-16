@@ -98,6 +98,9 @@ export class AnkiClient {
   createModel(params: Record<string, unknown>) {
     return this.invoke<number>("createModel", params);
   }
+  cardsInfo(cards: number[]) {
+    return this.invoke<AnkiCardInfo[]>("cardsInfo", { cards });
+  }
   findCards(query: string) {
     return this.invoke<number[]>("findCards", { query });
   }
@@ -158,4 +161,10 @@ export interface AnkiNote {
   tags: string[];
   fields: Record<string, { value: string }>;
   cards?: number[];
+}
+
+export interface AnkiCardInfo {
+  cardId: number;
+  note: number;
+  ord: number;
 }

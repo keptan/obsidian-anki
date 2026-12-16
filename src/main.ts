@@ -1,3 +1,4 @@
+import { recoverTransfers } from "./transfer";
 import { validateEdit } from "./validation";
 import { verifyTargets } from "./identity";
 import { Notice, Plugin, TFile } from "obsidian";
@@ -195,6 +196,21 @@ export default class AnkiForgePlugin extends Plugin {
       }
       let parsed = parseMarkdown(source, this.parserOptions());
       assertValidDocument(parsed);
+      const recovery = await recoverTransfers(client, this.state, parsed.cards);
+      if (recovery.pending.length) {
+        if (recovery.retry.length) {
+          const restored = removeForgeMarkers(source, recovery.retry);
+          await this.app.vault.process(file, current => {
+            if (current !== source) throw new Error("The note changed during recovery.");
+            return restored;
+          });
+          source = restored;
+          parsed = parseMarkdown(source, this.parserOptions());
+          assertValidDocument(parsed);
+        }
+        this.state.pendingTransfers = this.state.pendingTransfers?.filter(p => !recovery.pending.includes(p));
+        await this.saveSettings();
+      }
       const reconcileWarnings = await this.reconcileKeys(
         client,
         parsed.cards,
@@ -308,8 +324,15 @@ export default class AnkiForgePlugin extends Plugin {
         deck,
         `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(file.path)}`,
         this.managedTags(),
+        async item => {
+          (this.state.pendingTransfers ??= []).push(item);
+          await this.saveSettings();
+        },
       );
+      provisionalKeys = provisionalKeys.filter(key => !result.summary.uncertainKeys.includes(key));
+      this.state.pendingTransfers = this.state.pendingTransfers?.filter(p => !result.migratedIds.includes(p.noteId));
       commitSyncResult(this.state, result, deck, file.path, sourceSnapshots);
+      if (adoptions.length) await this.saveSettings();
       const adoptedLegacyIds = adoptions
         .filter((match) => result.migratedIds.includes(match.note.noteId))
         .flatMap((match) => match.matchedBy === "id" && match.note.noteId ? [match.note.noteId] : []);

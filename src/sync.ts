@@ -3,7 +3,8 @@ import { AnkiClient, AnkiError } from "./anki";
 import type { ParsedCard, PluginState } from "./domain";
 import { fingerprint, renderCard } from "./render";
 import { modelDefinitions } from "./models";
-import { expectedCardCount } from "./legacy";
+import { preflightTransfer, verifyTransfer } from "./transfer";
+import type { PendingTransfer } from "./domain";
 
 export interface SyncPlan {
   cards: ParsedCard[];
@@ -88,6 +89,7 @@ export class SyncEngine {
     deck: string,
     sourceLink: string,
     managedTags: string[] = [],
+    checkpoint?: (item: PendingTransfer) => Promise<void>,
   ): Promise<SyncResult> {
     const summary: SyncSummary = {
       created: 0,
@@ -104,29 +106,24 @@ export class SyncEngine {
     await this.ensureModels(plan.cards);
     await this.anki.createDeck(deck);
     for (const { card, existing } of plan.migrate ?? []) {
-      let converted = false;
+      let attempted = false;
       try {
-        const before = existing.cards ?? [];
-        if (before.length !== expectedCardCount(card))
-          throw new Error("The old card count differs from the Forge note type; review history cannot be safely transferred.");
+        const pending = await preflightTransfer(this.anki, existing, card, model(card));
+        await checkpoint?.(pending);
         const tags = [...new Set([...existing.tags, ...card.tags, ...managedTags])];
+        attempted = true;
         await this.anki.updateNoteModel(existing.noteId, model(card), renderCard(card, sourceLink), tags);
-        converted = true;
-        const after = (await this.anki.notesInfo([existing.noteId]))[0];
-        if (!after || after.modelName !== model(card) ||
-          after.fields.ForgeKey?.value !== card.key ||
-          before.some((id) => !after.cards?.includes(id)) || after.cards?.length !== before.length)
-          throw new Error("Anki changed the card IDs during note type conversion. Review this note in Anki before retrying.");
-        await this.anki.changeDeck(after.cards ?? [], deck);
-        succeeded.push({ card, noteId: existing.noteId,
-          preservedTags: existing.tags.filter((tag) => !card.tags.includes(tag) && !managedTags.includes(tag)) });
+        const [after] = await this.anki.notesInfo([existing.noteId]);
+        await verifyTransfer(this.anki, pending, after);
+        const entry = { card, noteId: existing.noteId, needsRetry: true,
+          preservedTags: existing.tags.filter((tag) => !card.tags.includes(tag) && !managedTags.includes(tag)) };
+        succeeded.push(entry);
         migratedIds.push(existing.noteId);
         summary.migrated++;
+        await this.anki.changeDeck(pending.cards.map(c => c.cardId), deck);
+        entry.needsRetry = false;
       } catch (error) {
-        if (converted)
-          succeeded.push({ card, noteId: existing.noteId, needsRetry: true,
-            preservedTags: existing.tags.filter((tag) => !card.tags.includes(tag) && !managedTags.includes(tag)) });
-        else if (card.key && error instanceof AnkiError && error.deliveryUnknown)
+        if (attempted && card.key && !migratedIds.includes(existing.noteId))
           summary.uncertainKeys.push(card.key);
         summary.failures.push(`Line ${card.range.line}, legacy note ${existing.noteId}: ${error instanceof Error ? error.message : String(error)}`);
       }

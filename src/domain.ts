@@ -46,5 +46,14 @@ export interface StoredCard {
 }
 export interface PluginState {
   version: 1;
+  pendingTransfers?: PendingTransfer[];
   cards: Record<string, StoredCard>;
+}
+
+export interface PendingTransfer {
+  key: string;
+  noteId: number;
+  cards: { cardId: number; ord: number }[];
+  oldModel: string;
+  target: string;
 }
