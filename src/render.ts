@@ -1,3 +1,4 @@
+import { escapedAt } from "./scanner";
 import MarkdownIt from "markdown-it";
 import hljs from "highlight.js/lib/common";
 import type { CardSnapshot, ParsedCard } from "./domain";
@@ -39,7 +40,7 @@ export function snapshot(card: ParsedCard): CardSnapshot {
 
 /** Preserve offsets while hiding Markdown code from math substitutions. */
 function maskCode(value: string): string {
-  const masked = [...value];
+  const masked = value.split("");
   const hasClosingRun = (after: number, length: number) => {
     for (let at = value.indexOf("`", after); at >= 0; at = value.indexOf("`", at)) {
       const run = /^`+/.exec(value.slice(at))![0].length;
@@ -85,12 +86,6 @@ function maskCode(value: string): string {
     offset += raw.length;
   }
   return masked.join("");
-}
-
-function escapedAt(value: string, at: number): boolean {
-  let slashes = 0;
-  for (let i = at - 1; i >= 0 && value[i] === "\\"; i--) slashes++;
-  return slashes % 2 === 1;
 }
 
 function replaceMathOutsideCode(value: string, displayMath: string[], tokenPrefix: string): string {

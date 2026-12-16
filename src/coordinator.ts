@@ -85,8 +85,12 @@ export class SyncCoordinator {
       if ((await client.version()) < 6)
         throw new Error("AnkiConnect API 6 or newer is required");
       let source = await this.app.vault.read(file);
-      const repaired = separateInlineForgeMarkers(source);
+      let parsed = parseMarkdown(source, this.parserOptions());
+      assertValidDocument(parsed);
+      const repaired = separateInlineForgeMarkers(source, parsed.cards);
       if (repaired !== source) {
+        parsed = parseMarkdown(repaired, this.parserOptions());
+        assertValidDocument(parsed);
         await this.app.vault.process(file, (current) => {
           if (current !== source)
             throw new Error("The note changed during sync. Retry the sync.");
@@ -94,8 +98,6 @@ export class SyncCoordinator {
         });
         source = repaired;
       }
-      let parsed = parseMarkdown(source, this.parserOptions());
-      assertValidDocument(parsed);
       const recovery = await recoverTransfers(client, this.state, parsed.cards);
       if (recovery.pending.length) {
         if (recovery.retry.length) {
