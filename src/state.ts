@@ -33,15 +33,19 @@ export function commitSyncResult(
   const deleted = new Set(result.deletedIds);
   for (const [key, stored] of Object.entries(state.cards))
     if (deleted.has(stored.noteId)) delete state.cards[key];
-  for (const { card, noteId } of result.succeeded)
+  for (const { card, noteId, preservedTags, needsRetry } of result.succeeded)
     if (card.key)
       state.cards[card.key] = {
         noteId,
-        fingerprint: fingerprint(card),
+        fingerprint: needsRetry ? "" : fingerprint(card),
         deck,
         source: sourceSnapshots.get(card.key) ?? snapshot(card),
-        remote: snapshot(card),
+        remote: {
+          ...snapshot(card),
+          tags: [...new Set([...card.tags, ...preservedTags ?? []])].sort(),
+        },
         filePath,
+        preservedTags,
       };
 }
 
@@ -53,6 +57,7 @@ export function commitPullResult(state: PluginState, result: PullSummary): void 
       if (stored) {
         stored.source = change.value;
         stored.remote = change.value;
+        stored.preservedTags = [];
       }
     }
   }

@@ -134,6 +134,9 @@ export class AnkiClient {
   updateNoteFields(id: number, fields: Record<string, string>) {
     return this.invoke<null>("updateNoteFields", { note: { id, fields } });
   }
+  updateNoteModel(id: number, modelName: string, fields: Record<string, string>, tags: string[]) {
+    return this.invoke<null>("updateNoteModel", { note: { id, modelName, fields, tags } });
+  }
   addTags(notes: number[], tags: string) {
     return this.invoke<null>("addTags", { notes, tags });
   }

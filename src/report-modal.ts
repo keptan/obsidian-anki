@@ -10,7 +10,7 @@ export class ReportModal extends Modal {
   onOpen() {
     this.titleEl.setText("Anki Forge sync report");
     this.contentEl.createEl("p", {
-      text: `${this.summary.created} created, ${this.summary.updated} updated, ${this.summary.deleted} deleted, ${this.summary.unchanged} unchanged.`,
+      text: `${this.summary.created} created, ${this.summary.migrated} transferred, ${this.summary.updated} updated, ${this.summary.deleted} deleted, ${this.summary.unchanged} unchanged.`,
     });
     if (this.summary.failures.length) {
       this.contentEl.createEl("h4", { text: "Skipped cards" });

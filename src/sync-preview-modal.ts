@@ -15,6 +15,7 @@ export class SyncPreviewModal extends Modal {
   onOpen() {
     if (
       !this.plan.create.length &&
+      !this.plan.migrate.length &&
       !this.plan.update.length &&
       !this.plan.remove.length
     ) {
@@ -33,7 +34,7 @@ export class SyncPreviewModal extends Modal {
       warning.addClass("mod-warning");
     }
     this.contentEl.createEl("p", {
-      text: `${this.plan.create.length} create, ${this.plan.update.length} update, ${this.plan.remove.length} delete, ${this.plan.unchanged} unchanged.`,
+      text: `${this.plan.create.length} create, ${this.plan.migrate.length} transfer, ${this.plan.update.length} update, ${this.plan.remove.length} delete, ${this.plan.unchanged} unchanged.`,
     });
     if (this.plan.remove.length) {
       const warning = this.contentEl.createEl("p", {
@@ -47,6 +48,10 @@ export class SyncPreviewModal extends Modal {
     for (const card of this.plan.create)
       list.createEl("li", {
         text: `Create, line ${card.range.line}: ${card.front.slice(0, 100)}`,
+      });
+    for (const item of this.plan.migrate)
+      list.createEl("li", {
+        text: `Transfer note ${item.existing.noteId}, line ${item.card.range.line}: ${item.card.front.slice(0, 100)}`,
       });
     for (const item of this.plan.update)
       list.createEl("li", {
@@ -89,7 +94,7 @@ export function approveSync(
   filePath: string,
   plan: SyncPlan,
 ): Promise<boolean> {
-  if (!plan.create.length && !plan.update.length && !plan.remove.length)
+  if (!plan.create.length && !plan.migrate.length && !plan.update.length && !plan.remove.length)
     return Promise.resolve(true);
   return new Promise((resolve) =>
     new SyncPreviewModal(app, filePath, plan, resolve).open(),

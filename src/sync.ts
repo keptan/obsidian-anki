@@ -3,16 +3,19 @@ import { AnkiClient, AnkiError } from "./anki";
 import type { ParsedCard, PluginState } from "./domain";
 import { fingerprint, renderCard } from "./render";
 import { modelDefinitions } from "./models";
+import { expectedCardCount } from "./legacy";
 
 export interface SyncPlan {
   cards: ParsedCard[];
   create: ParsedCard[];
-  update: { card: ParsedCard; noteId: number; existing: AnkiNote }[];
+  migrate: { card: ParsedCard; existing: AnkiNote }[];
+  update: { card: ParsedCard; noteId: number; existing: AnkiNote; preservedTags?: string[] }[];
   remove: number[];
   unchanged: number;
 }
 export interface SyncSummary {
   created: number;
+  migrated: number;
   updated: number;
   deleted: number;
   unchanged: number;
@@ -21,8 +24,9 @@ export interface SyncSummary {
 }
 export interface SyncResult {
   summary: SyncSummary;
-  succeeded: { card: ParsedCard; noteId: number }[];
+  succeeded: { card: ParsedCard; noteId: number; preservedTags?: string[]; needsRetry?: boolean }[];
   deletedIds: number[];
+  migratedIds: number[];
 }
 
 export const isZeroingPlan = (plan: SyncPlan): boolean =>
@@ -42,24 +46,28 @@ export function planSync(
   filePath = "",
   deck = "",
   presentKeys: Set<string> = new Set(),
+  adoptions: Map<string, AnkiNote> = new Map(),
 ): SyncPlan {
   const liveKeys = new Set(
     cards.map((c) => c.key).filter((x): x is string => Boolean(x)),
   );
   const create: ParsedCard[] = [];
+  const migrate: SyncPlan["migrate"] = [];
   const update: SyncPlan["update"] = [];
   let unchanged = 0;
   for (const card of cards) {
     const stored = card.key ? state.cards[card.key] : undefined;
     const noteId = stored?.noteId;
     const hash = fingerprint(card);
-    if (!noteId || !existing.has(noteId)) create.push(card);
+    const adoption = card.key ? adoptions.get(card.key) : undefined;
+    if (adoption) migrate.push({ card, existing: adoption });
+    else if (!noteId || !existing.has(noteId)) create.push(card);
     else if (
       !stored ||
       stored.fingerprint !== hash ||
       (deck.length > 0 && stored.deck !== deck)
     )
-      update.push({ card, noteId, existing: existing.get(noteId)! });
+      update.push({ card, noteId, existing: existing.get(noteId)!, preservedTags: stored?.preservedTags });
     else unchanged++;
   }
   const remove = Object.entries(state.cards)
@@ -70,7 +78,7 @@ export function planSync(
         !presentKeys.has(key),
     )
     .map(([, value]) => value.noteId);
-  return { cards, create, update, remove, unchanged };
+  return { cards, create, migrate, update, remove, unchanged };
 }
 
 export class SyncEngine {
@@ -83,6 +91,7 @@ export class SyncEngine {
   ): Promise<SyncResult> {
     const summary: SyncSummary = {
       created: 0,
+      migrated: 0,
       updated: 0,
       deleted: 0,
       unchanged: plan.unchanged,
@@ -91,8 +100,37 @@ export class SyncEngine {
     };
     const succeeded: SyncResult["succeeded"] = [];
     const deletedIds: number[] = [];
+    const migratedIds: number[] = [];
     await this.ensureModels(plan.cards);
     await this.anki.createDeck(deck);
+    for (const { card, existing } of plan.migrate ?? []) {
+      let converted = false;
+      try {
+        const before = existing.cards ?? [];
+        if (before.length !== expectedCardCount(card))
+          throw new Error("The old card count differs from the Forge note type; review history cannot be safely transferred.");
+        const tags = [...new Set([...existing.tags, ...card.tags, ...managedTags])];
+        await this.anki.updateNoteModel(existing.noteId, model(card), renderCard(card, sourceLink), tags);
+        converted = true;
+        const after = (await this.anki.notesInfo([existing.noteId]))[0];
+        if (!after || after.modelName !== model(card) ||
+          after.fields.ForgeKey?.value !== card.key ||
+          before.some((id) => !after.cards?.includes(id)) || after.cards?.length !== before.length)
+          throw new Error("Anki changed the card IDs during note type conversion. Review this note in Anki before retrying.");
+        await this.anki.changeDeck(after.cards ?? [], deck);
+        succeeded.push({ card, noteId: existing.noteId,
+          preservedTags: existing.tags.filter((tag) => !card.tags.includes(tag) && !managedTags.includes(tag)) });
+        migratedIds.push(existing.noteId);
+        summary.migrated++;
+      } catch (error) {
+        if (converted)
+          succeeded.push({ card, noteId: existing.noteId, needsRetry: true,
+            preservedTags: existing.tags.filter((tag) => !card.tags.includes(tag) && !managedTags.includes(tag)) });
+        else if (card.key && error instanceof AnkiError && error.deliveryUnknown)
+          summary.uncertainKeys.push(card.key);
+        summary.failures.push(`Line ${card.range.line}, legacy note ${existing.noteId}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     if (plan.create.length) {
       const notes: AnkiCreateNote[] = plan.create.map((card) => ({
         deckName: deck,
@@ -137,13 +175,13 @@ export class SyncEngine {
         Array.from({ length: Math.min(4, notes.length) }, worker),
       );
     }
-    for (const { card, noteId, existing } of plan.update) {
+    for (const { card, noteId, existing, preservedTags } of plan.update) {
       try {
         if (existing.modelName && existing.modelName !== model(card))
           throw new Error(
             `Card type changed from ${existing.modelName} to ${model(card)}. This needs an Anki note model migration.`,
           );
-        const wanted = new Set([...card.tags, ...managedTags]);
+        const wanted = new Set([...card.tags, ...managedTags, ...preservedTags ?? []]);
         const current = new Set(existing.tags);
         await this.anki.updateNoteFields(noteId, renderCard(card, sourceLink));
         const added = [...wanted].filter((tag) => !current.has(tag));
@@ -154,7 +192,7 @@ export class SyncEngine {
         const cardIds =
           existing.cards ?? (await this.anki.findCards(`nid:${noteId}`));
         await this.anki.changeDeck(cardIds, deck);
-        succeeded.push({ card, noteId });
+        succeeded.push({ card, noteId, preservedTags });
         summary.updated++;
       } catch (error) {
         summary.failures.push(
@@ -171,7 +209,7 @@ export class SyncEngine {
         `Deleting Anki notes: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    return { summary, succeeded, deletedIds };
+    return { summary, succeeded, deletedIds, migratedIds };
   }
 
   private async addNote(note: AnkiCreateNote): Promise<number> {

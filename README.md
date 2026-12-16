@@ -114,6 +114,8 @@ Open the command palette and choose one of these commands:
 
 Before anything changes in Anki, you will see a preview with the number of cards to create, update, or delete. Nothing is applied until you approve it.
 
+The **Offer to transfer older Anki cards** setting is off by default. Turn it on before syncing a note made by the older Obsidian-to-Anki workflow. Forge then uses numeric `^...` IDs when present. For a card without one, it can search the former `cards-deck` and the old note's Source link across decks, then require a unique matching question. Review any text differences and choose the Obsidian or Anki version. Transferred notes use Forge's templates and CSS while keeping their Anki note and card IDs, so their review history stays with them. Forge checks those IDs after conversion and reports a card if Anki changed them. `anki-deck` sets the destination even if the old cards are currently in another deck; otherwise Forge keeps the old `cards-deck`. **Ignore old cards** leaves them in Anki and creates separate Forge cards. Unmatched old cards stay in Anki, while unmatched Markdown cards appear as new Forge cards in the sync preview.
+
 Anki Forge can also sync an opted-in note when you leave it and check for Anki edits when you open it. Both behaviors can be turned off in settings.
 
 ## Editing cards later

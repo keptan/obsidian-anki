@@ -3,6 +3,7 @@ import { AnkiClient } from "./anki";
 import type { PluginState } from "./domain";
 import {
   assertValidDocument,
+  applyRemoteCards,
   findForgeMarkers,
   insertMarkers,
   type ParserOptions,
@@ -18,6 +19,8 @@ import { ReportModal } from "./report-modal";
 import { approveSync } from "./sync-preview-modal";
 import { snapshot } from "./render";
 import { commitPullResult, commitSyncResult, createState, loadState } from "./state";
+import { discoverLegacy, legacyDeckFromSource, removeLegacyIds } from "./legacy";
+import { chooseLegacy, chooseLegacyText } from "./legacy-modal";
 
 interface Data {
   settings: Settings;
@@ -201,6 +204,43 @@ export default class AnkiForgePlugin extends Plugin {
       source = await this.app.vault.read(file);
       parsed = parseMarkdown(source, this.parserOptions());
       assertValidDocument(parsed);
+      const legacy = this.settings.transferLegacyCards ? await discoverLegacy(
+        client,
+        parsed.cards,
+        legacyDeckFromSource(source) ?? parsed.deck ?? this.settings.deck,
+        {
+          vault: this.app.vault.getName(),
+          path: file.path,
+          allowBasename: this.app.vault.getMarkdownFiles()
+            .filter((candidate) => candidate.name === file.name).length === 1,
+        },
+      ) : [];
+      const legacyChoice = await chooseLegacy(this.app, file.path, legacy);
+      if (legacyChoice === "cancel") return;
+      const adoptions = legacyChoice === "transfer" ? legacy : [];
+      if (adoptions.length) {
+        const edits: { card: (typeof parsed.cards)[number]; value: (typeof adoptions)[number]["remote"] }[] = [];
+        for (const match of adoptions.filter((item) => item.changed)) {
+          const card = parsed.cards[match.index]!;
+          const choice = await chooseLegacyText(this.app, card.range.line, snapshot(card), match.remote);
+          if (choice === "cancel") return;
+          if (choice === "remote") edits.push({ card, value: match.remote });
+        }
+        if (edits.length) {
+          const updated = applyRemoteCards(source, edits, [], parsed.globalTags);
+          const checked = parseMarkdown(updated, this.parserOptions());
+          assertValidDocument(checked);
+          if (checked.cards.length !== parsed.cards.length)
+            throw new Error("Anki text would change the number of cards in this note. Transfer cancelled.");
+          await this.app.vault.process(file, (current) => {
+            if (current !== source)
+              throw new Error("The note changed during transfer review. Retry the sync.");
+            return updated;
+          });
+          source = updated;
+          parsed = checked;
+        }
+      }
       const existingKeys = new Set(
         parsed.cards.map((card) => card.key).filter(Boolean),
       );
@@ -244,6 +284,7 @@ export default class AnkiForgePlugin extends Plugin {
       const parentPath = file.parent?.path;
       const deck =
         parsed.deck ??
+        (this.settings.transferLegacyCards ? legacyDeckFromSource(source) : undefined) ??
         (this.settings.folderDecks && parentPath && parentPath !== "/"
           ? parentPath.replaceAll("/", "::")
           : this.settings.deck);
@@ -254,6 +295,10 @@ export default class AnkiForgePlugin extends Plugin {
         file.path,
         deck,
         findForgeMarkers(source),
+        new Map(adoptions.flatMap((match) => {
+          const key = parsed.cards[match.index]?.key;
+          return key ? [[key, match.note] as const] : [];
+        })),
       );
       if (!(await approveSync(this.app, file.path, plan))) {
         await this.removeUncommittedMarkers(file, provisionalKeys);
@@ -278,6 +323,18 @@ export default class AnkiForgePlugin extends Plugin {
         this.managedTags(),
       );
       commitSyncResult(this.state, result, deck, file.path, sourceSnapshots);
+      const adoptedLegacyIds = adoptions
+        .filter((match) => result.migratedIds.includes(match.note.noteId))
+        .flatMap((match) => match.matchedBy === "id" && match.note.noteId ? [match.note.noteId] : []);
+      if (adoptedLegacyIds.length) {
+        const cleaned = removeLegacyIds(source, adoptedLegacyIds);
+        if (cleaned !== source)
+          await this.app.vault.process(file, (current) => {
+            if (current !== source)
+              throw new Error("The note changed while removing old card IDs. Retry the sync.");
+            return cleaned;
+          });
+      }
       const summary = result.summary;
       const failedKeys = provisionalKeys.filter(
         (key) => !this.state.cards[key] && !summary.uncertainKeys.includes(key),
@@ -286,10 +343,10 @@ export default class AnkiForgePlugin extends Plugin {
       provisionalKeys = [];
       summary.failures.push(...reconcileWarnings, ...mediaWarnings);
       await this.saveSettings();
-      const changed = summary.created + summary.updated + summary.deleted > 0;
+      const changed = summary.created + summary.migrated + summary.updated + summary.deleted > 0;
       if (!silentWhenUnchanged || changed || summary.failures.length)
         new Notice(
-          `Anki Forge: ${summary.created} created, ${summary.updated} updated, ${summary.deleted} deleted, ${summary.unchanged} unchanged.`,
+          `Anki Forge: ${summary.created} created, ${summary.migrated} transferred, ${summary.updated} updated, ${summary.deleted} deleted, ${summary.unchanged} unchanged.`,
         );
       if (summary.failures.length) new ReportModal(this.app, summary).open();
     } catch (error) {

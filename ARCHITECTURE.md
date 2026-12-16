@@ -8,13 +8,18 @@ in sync state because an unchanged embed should not count as a local edit.
 ## File sync
 
 1. Read and validate the Markdown note (`parser.ts`). Reconcile existing Forge
-   keys with Anki, then review and apply any Anki edits (`pull.ts`).
+   keys with Anki, then review and apply any Anki edits (`pull.ts`). When the
+   default-off transfer setting is enabled, find old Anki notes by numeric
+   block ID or a unique question linked to the same source note, across decks.
+   Review the transfer and any differing text before creating Forge markers.
 2. Parse the resulting note again, insert missing markers, and prepare expanded
    cards (`media.ts`). Validate after each Markdown transformation.
 3. Build a side-effect-free push plan (`sync.ts`) and show its preview. A tracked
    Anki note is eligible for deletion only when its marker is absent from the
    source, even if the parser failed to recognize its card.
-4. Upload media and apply Anki operations. The executor reports per-card results;
+4. Upload media and apply Anki operations. The executor changes matching old
+   notes to Forge note types in place and checks that Anki retained their card
+   IDs before recording the mapping. It reports per-card results;
    `state.ts` records only successful operations. Uncertain creations retain
    their marker so a later sync can reconcile them by Forge key.
 

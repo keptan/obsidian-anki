@@ -15,6 +15,7 @@ const defaults: ParserOptions = {
 };
 
 const stableMarker = /^\s*\^(af-[a-zA-Z0-9_-]+)\s*$/;
+const legacyMarker = /(?:^|\s)\^(\d{10,16})\s*$/;
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -215,7 +216,7 @@ function markerAheadBeforeCard(
       if (delimiters % 2 === 1) displayMath = false;
       continue;
     }
-    if (stableMarker.test(line)) return true;
+    if (stableMarker.test(line) || /^\s*\^\d{10,16}\s*$/.test(line)) return true;
     const commentAt = line.indexOf("<!--");
     if (commentAt >= 0 && line.indexOf("-->", commentAt + 4) < 0) {
       comment = true;
@@ -338,8 +339,12 @@ export function parseMarkdown(
       offset += raw.length;
       continue;
     }
-    const tagged = cardTag(line, options);
-    const tagData = splitTags(line);
+    const inlineLegacy = legacyMarker.exec(line);
+    const cleanLine = inlineLegacy
+      ? line.slice(0, inlineLegacy.index).trimEnd()
+      : line;
+    const tagged = cardTag(cleanLine, options);
+    const tagData = splitTags(cleanLine);
     let candidate:
       | Omit<
           ParsedCard,
@@ -355,11 +360,12 @@ export function parseMarkdown(
     let markerOffset = rangeEnd;
     let sourceStyle: ParsedCard["sourceStyle"] = "inline";
     let sourceTag: string | undefined = `#${options.cardTag}`;
+    let answerLegacy: string | undefined;
     if (tagged) {
       sourceStyle = "tagged";
       sourceTag = tagged[0].trim();
       const mode = tagged[1]?.toLowerCase();
-      const before = line.slice(0, tagged.index).trim();
+      const before = cleanLine.slice(0, tagged.index).trim();
       if (!before)
         diagnostics.push({ line: i + 1, message: "Card tag has no prompt" });
       else {
@@ -387,6 +393,7 @@ export function parseMarkdown(
               ((!nextLine.trim() &&
                 !markerAheadBeforeCard(lines, j + 1, options)) ||
                 stableMarker.test(nextLine) ||
+                /^\s*\^\d{10,16}\s*$/.test(nextLine) ||
                 /^ {0,3}#{1,6}\s/.test(nextLine) ||
                 cardTag(nextLine, options) ||
                 inline(nextText, options) ||
@@ -429,6 +436,9 @@ export function parseMarkdown(
             line: i + 1,
             message: "Unterminated HTML comment in card answer",
           });
+        const answerText = answer.join("\n").trim();
+        const answerMarker = legacyMarker.exec(answerText);
+        answerLegacy = answerMarker?.[1];
         candidate = {
           kind:
             mode === "reverse"
@@ -438,7 +448,8 @@ export function parseMarkdown(
                 : "basic",
           front: before,
           back:
-            mode === "spaced" ? "Review complete" : answer.join("\n").trim(),
+            mode === "spaced" ? "Review complete" :
+              answerMarker ? answerText.slice(0, answerMarker.index).trimEnd() : answerText,
         };
       }
     } else {
@@ -479,12 +490,14 @@ export function parseMarkdown(
       const markerLine = consumedUntil >= i ? consumedUntil + 1 : i + 1;
       const next = (lines[markerLine] ?? "").trim();
       const marker = stableMarker.exec(next);
+      const oldMarker = inlineLegacy?.[1] ?? answerLegacy ?? /^\^(\d{10,16})$/.exec(next)?.[1];
       const context = options.context
         ? headings.filter(Boolean).map((h) => h.title)
         : [];
       cards.push({
         ...candidate,
         key: marker?.[1]?.slice(3),
+        legacyId: oldMarker ? Number(oldMarker) : undefined,
         tags: [
           ...new Set([
             ...globalTags,

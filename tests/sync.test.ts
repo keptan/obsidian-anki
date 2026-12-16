@@ -101,7 +101,7 @@ describe("fault isolation", () => {
       deleteNotes: async () => null,
     };
     const result = await new SyncEngine(fake as never).apply(
-      { cards, create: cards, update: [], remove: [], unchanged: 0 },
+      { cards, create: cards, migrate: [], update: [], remove: [], unchanged: 0 },
       "Default",
       "source",
     );
@@ -123,7 +123,7 @@ describe("fault isolation", () => {
     const state = createStateForTest();
 
     const result = await new SyncEngine(fake as never).apply(
-      { cards: [expanded], create: [expanded], update: [], remove: [], unchanged: 0 },
+      { cards: [expanded], create: [expanded], migrate: [], update: [], remove: [], unchanged: 0 },
       "Default",
       "source",
     );
@@ -160,7 +160,7 @@ describe("fault isolation", () => {
     };
 
     await new SyncEngine(fake as never).apply(
-      { cards, create: cards, update: [], remove: [], unchanged: 0 },
+      { cards, create: cards, migrate: [], update: [], remove: [], unchanged: 0 },
       "Default",
       "source",
     );
@@ -205,7 +205,7 @@ describe("fault isolation", () => {
     };
     const state: PluginState = { version: 1, cards: {} };
     const result = await new SyncEngine(fake as never).apply(
-      { cards, create: cards, update: [], remove: [], unchanged: 0 },
+      { cards, create: cards, migrate: [], update: [], remove: [], unchanged: 0 },
       "Default",
       "source",
       ["obsidian"],
@@ -257,6 +257,7 @@ describe("fault isolation", () => {
       {
         cards,
         create: [],
+        migrate: [],
         update: [
           { card: cards[0]!, noteId: 1, existing: note(1) },
           { card: cards[1]!, noteId: 2, existing: note(2) },
@@ -294,7 +295,7 @@ describe("fault isolation", () => {
     };
     const result = await new SyncEngine(fake as never).apply(
       {
-        cards: [card], create: [],
+        cards: [card], create: [], migrate: [],
         update: [{ card, noteId: 1, existing: { noteId: 1, modelName: "", tags: [], fields: {}, cards: [] } }],
         remove: [2], unchanged: 0,
       },
@@ -319,7 +320,7 @@ describe("fault isolation", () => {
     };
     const result = await new SyncEngine(fake as never).apply(
       {
-        cards: [card], create: [],
+        cards: [card], create: [], migrate: [],
         update: [{ card, noteId: 1, existing: { noteId: 1, modelName: "Anki Forge Basic", tags: [], fields: {} } }],
         remove: [], unchanged: 0,
       },

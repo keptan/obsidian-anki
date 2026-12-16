@@ -8,6 +8,8 @@ export interface SourceRange {
 
 export interface ParsedCard {
   key?: string;
+  /** Note ID written by the older Obsidian-to-Anki workflow. */
+  legacyId?: number;
   kind: CardKind;
   front: string;
   back: string;
@@ -39,6 +41,8 @@ export interface StoredCard {
   source?: CardSnapshot;
   remote?: CardSnapshot;
   filePath?: string;
+  /** Older Anki tags retained until the next explicit tag edit. */
+  preservedTags?: string[];
 }
 export interface PluginState {
   version: 1;

@@ -16,6 +16,7 @@ export interface Settings {
   reverseSeparator: string;
   syncOnClose: boolean;
   pullOnOpen: boolean;
+  transferLegacyCards: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
   endpoint: "http://127.0.0.1:8765",
@@ -28,6 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
   reverseSeparator: ":::",
   syncOnClose: true,
   pullOnOpen: true,
+  transferLegacyCards: false,
 };
 
 type TextSetting =
@@ -41,7 +43,8 @@ type ToggleSetting =
   | "folderDecks"
   | "context"
   | "syncOnClose"
-  | "pullOnOpen";
+  | "pullOnOpen"
+  | "transferLegacyCards";
 
 const controls = [
   { name: "AnkiConnect endpoint", type: "text", key: "endpoint" },
@@ -63,6 +66,12 @@ const controls = [
     type: "toggle",
     key: "pullOnOpen",
     desc: "Checks opted-in notes for changes made in Anki.",
+  },
+  {
+    name: "Offer to transfer older Anki cards",
+    type: "toggle",
+    key: "transferLegacyCards",
+    desc: "Finds cards from the older Obsidian workflow and offers to keep their review history. Off by default; normal sync can create separate Forge cards.",
   },
 ] as const;
 
