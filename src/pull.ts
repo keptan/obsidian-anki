@@ -36,6 +36,7 @@ function remoteSnapshot(note: AnkiNote, fallback: CardSnapshot): CardSnapshot {
 }
 
 export interface PullSummary {
+  source: string;
   cancelled: boolean;
   reviewed: Map<number, AnkiNote>;
   changed: number;
@@ -118,7 +119,7 @@ export async function pullFromAnki(
           resolve();
         }).open(),
       );
-      if (cancelled) return { cancelled: true, reviewed: byId, changed: 0, detached: 0, conflicts, stateChanges: [] };
+      if (cancelled) return { source, cancelled: true, reviewed: byId, changed: 0, detached: 0, conflicts, stateChanges: [] };
     }
   }
   if (
@@ -129,7 +130,7 @@ export async function pullFromAnki(
       struck,
     ))
   )
-    return { cancelled: true, reviewed: byId, changed: 0, detached: 0, conflicts, stateChanges: [] };
+    return { source, cancelled: true, reviewed: byId, changed: 0, detached: 0, conflicts, stateChanges: [] };
   const updated = removeForgeMarkers(
     applyRemoteCards(source, changes, struck, doc.globalTags, options),
     detached,
@@ -143,5 +144,5 @@ export async function pullFromAnki(
       return updated;
     });
   }
-  return { cancelled: false, reviewed: byId, changed: changes.length, detached: detached.length, conflicts, stateChanges };
+  return { source: updated, cancelled: false, reviewed: byId, changed: changes.length, detached: detached.length, conflicts, stateChanges };
 }

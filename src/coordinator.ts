@@ -1,0 +1,329 @@
+import { recoverTransfers } from "./transfer";
+import { validateEdit } from "./validation";
+import { verifyTargets } from "./identity";
+import { type App, Notice, TFile } from "obsidian";
+import { AnkiClient } from "./anki";
+import type { PluginState } from "./domain";
+import {
+  assertValidDocument,
+  findForgeMarkers,
+  insertMarkers,
+  type ParserOptions,
+  parseMarkdown,
+  removeForgeMarkers,
+  separateInlineForgeMarkers,
+} from "./parser";
+import type { Settings } from "./settings";
+import { planSync, SyncEngine } from "./sync";
+import { expandNoteEmbeds, uploadMedia } from "./media";
+import { pullFromAnki } from "./pull";
+import { ReportModal } from "./report-modal";
+import { approveSync } from "./sync-preview-modal";
+import { snapshot } from "./render";
+import { commitPullResult, commitSyncResult } from "./state";
+import { legacyDeckFromSource, removeLegacyIds } from "./legacy";
+import { stageTransfers } from "./stage-transfers";
+
+import { reconcileKeys } from "./reconcile";
+
+export type SyncOutcome =
+  | "completed"
+  | "unchanged"
+  | "cancelled"
+  | "partial"
+  | "failed"
+  | "busy";
+
+export class SyncCoordinator {
+  private running = new Set<TFile>();
+  constructor(
+    private app: App,
+    private settings: Settings,
+    private state: PluginState,
+    private saveSettings: () => Promise<void>,
+    private connect = () => new AnkiClient(this.settings.endpoint),
+  ) {}
+  private parserOptions(): ParserOptions {
+    return {
+      cardTag: this.settings.cardTag,
+      context: this.settings.context,
+      inlineSeparator: this.settings.inlineSeparator,
+      reverseSeparator: this.settings.reverseSeparator,
+    };
+  }
+  private managedTags(): string[] {
+    return this.settings.defaultTag ? [this.settings.defaultTag] : [];
+  }
+  private async pullChanges(client: AnkiClient, file: TFile) {
+    const result = await pullFromAnki(
+      this.app,
+      client,
+      file,
+      this.state,
+      this.parserOptions(),
+      this.managedTags(),
+    );
+    commitPullResult(this.state, result);
+    return result;
+  }
+  async sync(
+    file: TFile,
+    announceRunning = true,
+    silentWhenUnchanged = false,
+  ): Promise<SyncOutcome> {
+    const path = file.path;
+    if (this.running.has(file)) {
+      if (announceRunning) new Notice("That note is already syncing.");
+      return "busy";
+    }
+    this.running.add(file);
+    let provisionalKeys: string[] = [];
+    try {
+      const client = this.connect();
+      if ((await client.version()) < 6)
+        throw new Error("AnkiConnect API 6 or newer is required");
+      let source = await this.app.vault.read(file);
+      const repaired = separateInlineForgeMarkers(source);
+      if (repaired !== source) {
+        await this.app.vault.process(file, (current) => {
+          if (current !== source)
+            throw new Error("The note changed during sync. Retry the sync.");
+          return repaired;
+        });
+        source = repaired;
+      }
+      let parsed = parseMarkdown(source, this.parserOptions());
+      assertValidDocument(parsed);
+      const recovery = await recoverTransfers(client, this.state, parsed.cards);
+      if (recovery.pending.length) {
+        if (recovery.retry.length) {
+          const restored = removeForgeMarkers(source, recovery.retry);
+          await this.app.vault.process(file, (current) => {
+            if (current !== source)
+              throw new Error("The note changed during recovery.");
+            return restored;
+          });
+          source = restored;
+          parsed = parseMarkdown(source, this.parserOptions());
+          assertValidDocument(parsed);
+        }
+        this.state.pendingTransfers = this.state.pendingTransfers?.filter(
+          (p) => !recovery.pending.includes(p),
+        );
+        await this.saveSettings();
+      }
+      await reconcileKeys(
+        this.app,
+        this.state,
+        client,
+        parsed.cards,
+        file.path,
+      );
+      // Reconciliation must precede pulling. This lets a copied/imported note
+      // adopt its existing Anki notes before either side is changed.
+      const pull = await this.pullChanges(client, file);
+      if (pull.cancelled) return "cancelled";
+      if (pull.changed || pull.detached) await this.saveSettings();
+      source = pull.source;
+      parsed = parseMarkdown(source, this.parserOptions());
+      assertValidDocument(parsed);
+      const original = source;
+      const staged = await stageTransfers(
+        this.app,
+        client,
+        file,
+        this.settings,
+        source,
+        parsed,
+      );
+      if (!staged) return "cancelled";
+      ({ source, parsed } = staged);
+      const { adoptions } = staged;
+      const existingKeys = new Set(
+        parsed.cards.map((card) => card.key).filter(Boolean),
+      );
+      const marked = insertMarkers(source, parsed.cards, () =>
+        this.shortKey(existingKeys),
+      );
+      if (marked.source !== source) {
+        const checked = parseMarkdown(marked.source, this.parserOptions());
+        validateEdit(parsed, checked, [], [], marked.keys);
+        source = marked.source;
+        parsed = checked;
+      }
+      const sourceSnapshots = new Map(
+        parsed.cards.flatMap((card) =>
+          card.key ? [[card.key, snapshot(card)] as const] : [],
+        ),
+      );
+      const prepared = await expandNoteEmbeds(this.app, file, parsed.cards);
+      const mediaWarnings = prepared.warnings;
+      const parentPath = file.parent?.path;
+      const deck =
+        parsed.deck ??
+        (this.settings.transferLegacyCards
+          ? legacyDeckFromSource(source)
+          : undefined) ??
+        (this.settings.folderDecks && parentPath && parentPath !== "/"
+          ? parentPath.replaceAll("/", "::")
+          : this.settings.deck);
+      const plan = planSync(
+        prepared.cards,
+        this.state,
+        pull.reviewed,
+        file.path,
+        deck,
+        findForgeMarkers(source),
+        new Map(
+          adoptions.flatMap((match) => {
+            const key = parsed.cards[match.index]?.key;
+            return key ? [[key, match.note] as const] : [];
+          }),
+        ),
+      );
+      if (!(await approveSync(this.app, file.path, plan))) {
+        new Notice(
+          "Anki Forge sync cancelled. No planned Anki changes were applied.",
+        );
+        await this.saveSettings();
+        return "cancelled";
+      }
+      if (path !== file.path || (await this.app.vault.read(file)) !== original)
+        throw new Error("The note changed during sync. Retry the sync.");
+      await verifyTargets(client, this.state, plan, file.path);
+      if (source !== original) {
+        await this.app.vault.process(file, (current) => {
+          if (current !== original)
+            throw new Error("The note changed during review. Retry the sync.");
+          return source;
+        });
+        provisionalKeys = marked.keys;
+      }
+      mediaWarnings.push(
+        ...(await uploadMedia(this.app, client, file, prepared.cards)),
+      );
+      if (path !== file.path || (await this.app.vault.read(file)) !== source)
+        throw new Error("The note changed during sync. Retry the sync.");
+      const result = await new SyncEngine(client).apply(
+        plan,
+        deck,
+        `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(file.path)}`,
+        this.managedTags(),
+        async (item) => {
+          (this.state.pendingTransfers ??= []).push(item);
+          await this.saveSettings();
+        },
+      );
+      provisionalKeys = provisionalKeys.filter(
+        (key) => !result.summary.uncertainKeys.includes(key),
+      );
+      this.state.pendingTransfers = this.state.pendingTransfers?.filter(
+        (p) => !result.migratedIds.includes(p.noteId),
+      );
+      commitSyncResult(this.state, result, deck, file.path, sourceSnapshots);
+      if (adoptions.length) await this.saveSettings();
+      const adoptedLegacyIds = adoptions
+        .filter((match) => result.migratedIds.includes(match.note.noteId))
+        .flatMap((match) =>
+          match.matchedBy === "id" && match.note.noteId
+            ? [match.note.noteId]
+            : [],
+        );
+      if (adoptedLegacyIds.length) {
+        const cleaned = removeLegacyIds(
+          source,
+          adoptedLegacyIds,
+          adoptions
+            .filter((match) => adoptedLegacyIds.includes(match.note.noteId))
+            .map((match) => parsed.cards[match.index]!),
+        );
+        validateEdit(parsed, parseMarkdown(cleaned, this.parserOptions()));
+        if (cleaned !== source)
+          await this.app.vault.process(file, (current) => {
+            if (current !== source)
+              throw new Error(
+                "The note changed while removing old card IDs. Retry the sync.",
+              );
+            return cleaned;
+          });
+      }
+      const summary = result.summary;
+      const failedKeys = provisionalKeys.filter(
+        (key) => !this.state.cards[key] && !summary.uncertainKeys.includes(key),
+      );
+      await this.removeUncommittedMarkers(file, failedKeys);
+      provisionalKeys = [];
+      summary.failures.push(...mediaWarnings);
+      await this.saveSettings();
+      const changed =
+        summary.created + summary.migrated + summary.updated + summary.deleted >
+        0;
+      if (!silentWhenUnchanged || changed || summary.failures.length)
+        new Notice(
+          `Anki Forge: ${summary.created} created, ${summary.migrated} transferred, ${summary.updated} updated, ${summary.deleted} deleted, ${summary.unchanged} unchanged.`,
+        );
+      if (summary.failures.length) {
+        new ReportModal(this.app, summary).open();
+        return "partial";
+      }
+      return changed || pull.changed || pull.detached
+        ? "completed"
+        : "unchanged";
+    } catch (error) {
+      await this.removeUncommittedMarkers(
+        file,
+        provisionalKeys.filter(
+          (key) =>
+            !this.state.cards[key] &&
+            !this.state.pendingTransfers?.some((item) => item.key === key),
+        ),
+      ).catch((cleanup) =>
+        console.error("Forge marker cleanup failed", cleanup),
+      );
+      console.error("Anki Forge sync failed", error);
+      new Notice(
+        `Anki Forge failed: ${error instanceof Error ? error.message : String(error)}`,
+        10_000,
+      );
+      return "failed";
+    } finally {
+      this.running.delete(file);
+    }
+  }
+  private async removeUncommittedMarkers(file: TFile, keys: string[]) {
+    if (!keys.length) return;
+    await this.app.vault.process(file, (source) =>
+      removeForgeMarkers(source, keys),
+    );
+  }
+  async pull(file: TFile) {
+    if (this.running.has(file)) return;
+    this.running.add(file);
+    try {
+      const summary = await this.pullChanges(this.connect(), file);
+      if (summary.changed || summary.detached) {
+        await this.saveSettings();
+        new Notice(
+          `Anki Forge: pulled ${summary.changed} edit(s), detached ${summary.detached} deleted card(s).`,
+        );
+      }
+    } catch (error) {
+      console.warn("Anki Forge pull skipped", error);
+      new Notice(
+        `Anki Forge pull skipped: ${error instanceof Error ? error.message : String(error)}`,
+        10_000,
+      );
+    } finally {
+      this.running.delete(file);
+    }
+  }
+  private shortKey(existing: Set<string | undefined>): string {
+    let key: string;
+    do {
+      const values = crypto.getRandomValues(new Uint32Array(2));
+      key = `${values[0]!.toString(36)}${values[1]!.toString(36)}`.slice(0, 10);
+    } while (existing.has(key));
+    existing.add(key);
+    return key;
+  }
+}

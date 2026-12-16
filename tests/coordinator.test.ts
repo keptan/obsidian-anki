@@ -1,0 +1,110 @@
+import { expect, it, vi } from "vitest";
+import type { TFile } from "obsidian";
+import { SyncCoordinator } from "../src/coordinator";
+import { DEFAULT_SETTINGS } from "../src/settings";
+import { parseMarkdown } from "../src/parser";
+import { fingerprint, snapshot } from "../src/render";
+import { createState } from "../src/state";
+import { approveSync } from "../src/sync-preview-modal";
+
+vi.mock("obsidian", async (importOriginal) => ({
+  ...(await importOriginal()),
+  PluginSettingTab: class {},
+  Modal: class {},
+  Notice: class {},
+}));
+vi.mock("../src/conflict-modal", () => ({
+  ConflictModal: class {
+    constructor(
+      _app: unknown,
+      _line: number,
+      _local: unknown,
+      _remote: unknown,
+      private choose: (choice: string) => void,
+    ) {}
+    open() {
+      this.choose("cancel");
+    }
+  },
+}));
+vi.mock("../src/sync-preview-modal", () => ({
+  approvePull: async () => true,
+  approveSync: vi.fn(async () => true),
+}));
+
+function setup(local: string, remote: string) {
+  let source = `Q::${local}\n^af-key\n`;
+  const file = { path: "note.md" } as TFile;
+  const app = {
+    vault: {
+      getName: () => "Vault",
+      read: async () => source,
+      process: async (_file: TFile, edit: (text: string) => string) => {
+        source = edit(source);
+      },
+    },
+  };
+  const card = parseMarkdown("Q::A\n^af-key\n").cards[0]!;
+  const state = createState();
+  state.cards.key = {
+    noteId: 1,
+    deck: "Default",
+    filePath: file.path,
+    fingerprint: fingerprint(card),
+    remote: snapshot(card),
+    source: snapshot(card),
+  };
+  const note = {
+    noteId: 1,
+    modelName: "Anki Forge Basic",
+    tags: [],
+    cards: [5],
+    fields: {
+      Front: { value: "Q" },
+      Back: { value: remote },
+      ForgeKey: { value: "key" },
+    },
+  };
+  const client = {
+    version: async () => 6,
+    findNotes: async () => [1],
+    notesInfo: async () => [note],
+    updateNoteFields: vi.fn(),
+  };
+  const coordinator = new SyncCoordinator(
+    app as never,
+    DEFAULT_SETTINGS,
+    state,
+    vi.fn(),
+    () => client as never,
+  );
+  return {
+    sync: () => coordinator.sync(file),
+    read: () => source,
+    note,
+    client,
+  };
+}
+
+it("ends a cancelled conflict before the push preview", async () => {
+  const f = setup("Local", "Remote");
+  expect(await f.sync()).toBe("cancelled");
+  expect(approveSync).not.toHaveBeenCalled();
+  expect(f.read()).toBe("Q::Local\n^af-key\n");
+});
+
+it("rejects stale identity and an answer that would steal the marker", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const f = setup("A", "First<br>Other::Answer");
+    f.note.fields.ForgeKey.value = "wrong";
+    expect(await f.sync()).toBe("failed");
+    f.note.fields.ForgeKey.value = "key";
+    expect(await f.sync()).toBe("failed");
+    expect(f.read()).toBe("Q::A\n^af-key\n");
+    expect(f.client.updateNoteFields).not.toHaveBeenCalled();
+    expect(log.mock.calls[1]?.[1].message).toMatch(/number of flashcards/);
+  } finally {
+    log.mockRestore();
+  }
+});
