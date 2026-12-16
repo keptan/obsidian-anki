@@ -112,9 +112,17 @@ Open the command palette and choose one of these commands:
 - **Sync opted-in notes in current folder**
 - **Sync all opted-in notes**
 
-Before anything changes in Anki, you will see a preview with the number of cards to create, update, or delete. Nothing is applied until you approve it.
+Forge previews creates, transfers, updates and deletions before writing to Anki. Closing a conflict dialog or cancelling a pull ends the sync. Markdown edits you already approved during a pull remain saved if you later cancel the push. Bulk sync reports cancelled, busy, partial and failed notes separately.
 
-The **Offer to transfer older Anki cards** setting is off by default. Turn it on before syncing a note made by the older Obsidian-to-Anki workflow. Forge then uses numeric `^...` IDs when present. For a card without one, it can search the former `cards-deck` and the old note's Source link across decks, then require a unique matching question. Review any text differences and choose the Obsidian or Anki version. Transferred notes use Forge's templates and CSS while keeping their Anki note and card IDs, so their review history stays with them. Forge checks those IDs after conversion and reports a card if Anki changed them. `anki-deck` sets the destination even if the old cards are currently in another deck; otherwise Forge keeps the old `cards-deck`. **Ignore old cards** leaves them in Anki and creates separate Forge cards. Unmatched old cards stay in Anki, while unmatched Markdown cards appear as new Forge cards in the sync preview.
+An unchanged sync makes no writes to Anki. To replace custom templates and CSS on existing Forge note types, run **Restore Forge templates and CSS**. The command lists the affected models for confirmation and preserves extra fields and field order.
+
+### Transferring older cards
+
+**Offer to transfer older Anki cards** is off by default. Back up your collection before the first transfer. Enable the setting and sync a note made by the older Obsidian-to-Anki workflow.
+
+Forge uses numeric `^...` IDs when present. Otherwise it searches the former `cards-deck` and Source links across decks for a unique question linked to this note. Review the matches and choose the Obsidian or Anki version of differing text. **Ignore old cards** leaves them in Anki and creates separate Forge cards. Unmatched Markdown cards appear as new cards. The destination is `anki-deck` when set, then `cards-deck` if available.
+
+Forge checks compatibility before converting a note in place. It verifies note and card IDs, card positions and review counts before recording success. Numeric IDs stay in Markdown until verification. If a transfer is interrupted, sync again to check its status. If Forge reports changed IDs or card positions, inspect the note in Anki and compare it with your backup. Forge cannot undo a conversion that Anki already applied.
 
 Anki Forge can also sync an opted-in note when you leave it and check for Anki edits when you open it. Both behaviors can be turned off in settings.
 
@@ -144,7 +152,9 @@ Embedded Markdown notes are expanded into the card. You can embed a whole note o
 ![[Cell biology#Mitochondria]]
 ```
 
-Missing media or failed cards appear in a report. One bad card does not stop unrelated cards from syncing.
+Forge names uploaded files using a hash of their contents. Different files with the same name can coexist in Anki. Cards with local media may appear as updates on the first sync after upgrading. Existing media files are left in place.
+
+If a heading is missing or ambiguous, Forge skips the affected card and reports it. Missing media and failed uploads also appear in the report. Unrelated cards can still sync.
 
 ## Settings
 
